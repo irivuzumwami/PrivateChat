@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v8';
+const CACHE_NAME = 'privatechat-static-v9';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',
@@ -8,6 +8,7 @@ const STATIC_ASSETS = [
     '/js/create-account.js',
     '/js/admin.js',
     '/js/chat.js',
+    '/js/offline.js',
     '/js/pwa.js',
     '/images/privatechat.svg',
     '/images/pwa-icon.svg',

@@ -1,10 +1,10 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#596ff2">
-  <title>Offline | PrivateChat</title>
+  <title>Connection unavailable | PrivateChat</title>
   <link rel="icon" href="/images/privatechat.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/app.css">
 </head>
@@ -12,9 +12,11 @@
   <main class="login-card text-center">
     <img class="brand-mark mb-3" src="/images/privatechat.svg" alt="PrivateChat">
     <p class="eyebrow">PRIVATECHAT</p>
-    <h1>You’re offline</h1>
-    <p class="muted">Reconnect to securely open your conversations. Private messages are not saved on this device for offline browsing.</p>
-    <button class="btn btn-primary w-100" onclick="location.reload()">Try again</button>
+    <h1>Can’t connect to PrivateChat</h1>
+    <p class="muted">The app could not reach its server. Check your internet connection or wait for the latest deployment to finish. Private messages stay on the server and are not stored on this device for offline browsing.</p>
+    <p id="retry-status" class="muted" role="status" aria-live="polite"></p>
+    <button id="retry-connection" class="btn btn-primary w-100" type="button">Try again</button>
   </main>
+  <script src="/js/offline.js" defer></script>
 </body>
 </html>
