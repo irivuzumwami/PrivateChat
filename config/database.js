@@ -1,5 +1,11 @@
+
 const { Sequelize } = require('sequelize');
+const pg = require('pg');
 require('dotenv').config();
+
+if (!process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL is missing from environment variables.');
+}
 
 const databaseUrl = new URL(process.env.DATABASE_URL);
 
@@ -11,6 +17,7 @@ const sequelize = new Sequelize(
         host: databaseUrl.hostname,
         port: Number(databaseUrl.port) || 5432,
         dialect: 'postgres',
+        dialectModule: pg,
         logging: false,
         dialectOptions: {
             ssl: {
