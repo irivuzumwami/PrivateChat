@@ -1,6 +1,14 @@
 const form = document.querySelector('#login-form');
 const notice = document.querySelector('#notice');
+const password = document.querySelector('#password');
+const passwordToggle = document.querySelector('#toggle-password');
 function showNotice(message, type = 'danger') { notice.className = `alert alert-${type}`; notice.textContent = message; }
+passwordToggle?.addEventListener('click', () => {
+    const showing = password.type === 'password';
+    password.type = showing ? 'text' : 'password';
+    passwordToggle.textContent = showing ? 'Hide' : 'Show';
+    passwordToggle.setAttribute('aria-pressed', String(showing));
+});
 const oauthErrors = { 'google-not-configured': 'Google sign-in is not configured yet.', 'google-unapproved': 'This Google email is not an approved PrivateChat account.', 'google-denied': 'Google sign-in was cancelled or denied.', 'google-state': 'Google sign-in could not be verified. Please try again.', 'google-verification': 'Google did not verify the email for this sign-in.', 'google-session': 'Could not create a secure sign-in session.', 'google-failed': 'Google sign-in failed. Please try again.' };
 const oauthError = new URLSearchParams(location.search).get('error');
 if (oauthError && oauthErrors[oauthError]) showNotice(oauthErrors[oauthError]);

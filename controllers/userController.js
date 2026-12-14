@@ -20,8 +20,8 @@ exports.createMember = async (req, res) => {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!fullName || fullName.length > 100 || !email || email.length > 150 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 8) {
-        return res.status(400).json({ success: false, message: 'Enter a valid name and email, and a password of at least 8 characters.' });
+    if (!fullName || fullName.length > 100 || !email || email.length > 150 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 6 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Enter a valid name and email, and a password of at least 6 characters (maximum 72 bytes).' });
     }
 
     try {

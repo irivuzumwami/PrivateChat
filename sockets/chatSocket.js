@@ -16,8 +16,23 @@ function attachChatSocket(io, sessionMiddleware) {
         }
     });
 
+    const onlineSocketCounts = new Map();
+
     io.on('connection', (socket) => {
+        const connectedUserId = String(socket.data.user.id);
+        const previousSocketCount = onlineSocketCounts.get(connectedUserId) || 0;
+        onlineSocketCounts.set(connectedUserId, previousSocketCount + 1);
         socket.join(`user:${socket.data.user.id}`);
+        if (previousSocketCount === 0) socket.broadcast.emit('member:online');
+
+        socket.on('disconnect', () => {
+            const socketCount = onlineSocketCounts.get(connectedUserId) || 0;
+            if (socketCount <= 1) {
+                onlineSocketCounts.delete(connectedUserId);
+            } else {
+                onlineSocketCounts.set(connectedUserId, socketCount - 1);
+            }
+        });
 
         socket.on('conversation:join', async (conversationId, callback = () => {}) => {
             try {
@@ -40,9 +55,14 @@ function attachChatSocket(io, sessionMiddleware) {
                     User.findByPk(socket.data.user.id, { attributes: ['id', 'fullName', 'status'] })
                 ]);
                 if (!member || !user || user.status !== 'active') return callback({ success: false, message: 'You cannot send messages to this conversation.' });
-                const message = await Message.create({ conversationId, senderId: user.id, content, messageType: 'text' });
+                const [message, conversationMembers] = await Promise.all([
+                    Message.create({ conversationId, senderId: user.id, content, messageType: 'text' }),
+                    ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] })
+                ]);
                 const outgoing = { id: message.id, conversationId, senderId: user.id, senderName: user.fullName, content: message.content, createdAt: message.createdAt };
-                io.to(`conversation:${conversationId}`).emit('message:new', outgoing);
+                for (const conversationMember of conversationMembers) {
+                    io.to(`user:${conversationMember.userId}`).emit('message:new', outgoing);
+                }
                 callback({ success: true, message: outgoing });
             } catch (error) {
                 console.error('Could not send socket message:', error);

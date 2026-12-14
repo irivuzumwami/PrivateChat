@@ -1,6 +1,13 @@
 const list = document.querySelector('#conversation-list');
 const messagesEl = document.querySelector('#messages');
-const socket = io({ reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 700, reconnectionDelayMax: 5000 });
+const socket = io({
+    transports: ['websocket', 'polling'],
+    tryAllTransports: true,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 700,
+    reconnectionDelayMax: 5000
+});
 let conversations = [];
 let activeConversation = null;
 let loadedMessageIds = new Set();
@@ -51,7 +58,7 @@ function updateNotificationUI() {
     if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
     if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
     const items = conversations.filter((conversation) => unreadCounts[conversation.id]);
-    document.querySelector('#notification-items').innerHTML = items.length ? items.map((conversation) => `<button class="notification-item" data-notification-id="${escapeHtml(conversation.id)}"><span class="notification-dot"></span><span><strong>${escapeHtml(conversation.latestMessage?.senderName || conversation.name)}</strong><small>${escapeHtml(conversation.latestMessage?.content || 'New message')}</small></span><b>${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</b></button>`).join('') : '<p class="notification-empty">You are all caught up.</p>';
+    document.querySelector('#notification-items').innerHTML = items.length ? items.map((conversation) => `<button class="notification-item" data-notification-id="${escapeHtml(conversation.id)}"><span class="notification-dot"></span><span><strong>PrivateChat</strong><small>New message</small></span><b>${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</b></button>`).join('') : '<p class="notification-empty">You are all caught up.</p>';
     document.querySelector('#mark-all-read').disabled = items.length === 0;
     renderConversations();
 }
@@ -142,6 +149,7 @@ function setSelectedFile(file) {
 function uploadSelectedFile(button, input) {
     if (!selectedFile || !activeConversation) return;
     const file = selectedFile;
+    const conversationId = activeConversation.id;
     const progressWrap = document.querySelector('#upload-progress-wrap');
     const progress = document.querySelector('#upload-progress');
     const progressLabel = document.querySelector('#upload-progress-label');
@@ -153,7 +161,8 @@ function uploadSelectedFile(button, input) {
     sendError.classList.add('d-none');
     const formData = new FormData(); formData.append('file', file, file.name); if (input.value.trim()) formData.append('caption', input.value.trim());
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/conversations/${encodeURIComponent(activeConversation.id)}/files`);
+    xhr.open('POST', `/api/conversations/${encodeURIComponent(conversationId)}/files`);
+    xhr.timeout = 30000;
     xhr.upload.addEventListener('progress', (event) => {
         if (!event.lengthComputable) return;
         const percent = Math.round((event.loaded / event.total) * 100);
@@ -162,13 +171,17 @@ function uploadSelectedFile(button, input) {
     });
     xhr.addEventListener('load', () => {
         let result;
-        try { result = JSON.parse(xhr.responseText); } catch { result = { message: 'Upload failed. Please try again.' }; }
+        try { result = JSON.parse(xhr.responseText); } catch { result = { message: `The server could not process this upload (HTTP ${xhr.status}).` }; }
         if (xhr.status < 200 || xhr.status >= 300) {
             sendError.textContent = result.message || 'Upload failed. Please try again.'; sendError.classList.remove('d-none');
             progressWrap.classList.add('d-none'); button.disabled = false; document.querySelector('#attach-file').disabled = false;
             return;
         }
         progress.style.width = '100%'; progressLabel.textContent = 'Upload complete';
+        if (result.message && activeConversation?.id === conversationId) {
+            appendMessage(result.message);
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
         input.value = '';
         setSelectedFile(null); document.querySelector('#attach-file').disabled = false;
         button.disabled = false;
@@ -176,7 +189,11 @@ function uploadSelectedFile(button, input) {
         loadConversations();
     });
     xhr.addEventListener('error', () => {
-        sendError.textContent = 'Upload failed. Check your connection and try again.'; sendError.classList.remove('d-none');
+        sendError.textContent = 'File upload failed. Check your internet connection and try again.'; sendError.classList.remove('d-none');
+        progressWrap.classList.add('d-none'); button.disabled = false; document.querySelector('#attach-file').disabled = false;
+    });
+    xhr.addEventListener('timeout', () => {
+        sendError.textContent = 'The upload took too long. Check your connection and try again.'; sendError.classList.remove('d-none');
         progressWrap.classList.add('d-none'); button.disabled = false; document.querySelector('#attach-file').disabled = false;
     });
     xhr.send(formData);
@@ -202,30 +219,67 @@ async function openConversation(conversation) {
     document.querySelector('.chat-shell').classList.add('mobile-chat-open');
     const errorEl = document.querySelector('#send-error'); errorEl.classList.add('d-none');
     try {
-        if (!socket.connected) await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('Connection timed out. Please retry.')), 8000); socket.once('connect', () => { clearTimeout(timer); resolve(); }); socket.once('connect_error', (error) => { clearTimeout(timer); reject(error); }); });
-        const joined = await new Promise((resolve) => socket.emit('conversation:join', conversation.id, resolve));
-        if (!joined?.success) throw new Error(joined?.message || 'Could not open this conversation.');
+        // History and HTTP file uploads work independently from the live socket.
         await loadHistory(conversation.id);
         await markConversationRead(conversation.id);
+        if (socket.connected) {
+            socket.timeout(5000).emit('conversation:join', conversation.id, (timeoutError, joined) => {
+                if (timeoutError || !joined?.success) setConnection(false);
+            });
+        } else {
+            setConnection(false);
+        }
         document.querySelector('#message-input').focus();
     } catch (error) { errorEl.textContent = error.message; errorEl.classList.remove('d-none'); }
 }
 list.addEventListener('click', (event) => { const button = event.target.closest('[data-id]'); const conversation = conversations.find((item) => item.id === button?.dataset.id); if (conversation) openConversation(conversation); });
-socket.on('connect', async () => { setConnection(true); if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve) => socket.emit('conversation:join', current.id, resolve)); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } } catch {} } });
+let socketConnectedBefore = false;
+function showPrivateChatToast(message, conversationId = null) {
+    const container = document.querySelector('#privatechat-toasts');
+    const toast = document.createElement(conversationId ? 'button' : 'div');
+    toast.className = 'privatechat-toast';
+    if (conversationId) {
+        toast.type = 'button';
+        toast.addEventListener('click', () => {
+            const conversation = conversations.find((item) => String(item.id) === String(conversationId));
+            if (conversation) openConversation(conversation);
+            toast.remove();
+        });
+    }
+    const logo = document.createElement('img'); logo.src = '/images/privatechat.svg'; logo.alt = '';
+    const text = document.createElement('span'); text.innerHTML = `<strong>PrivateChat</strong><small>${escapeHtml(message)}</small>`;
+    toast.append(logo, text); container.append(toast);
+    window.setTimeout(() => toast.remove(), 5500);
+}
+function showBrowserNotification(body, conversationId = null) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const notice = new Notification('PrivateChat', { body, icon: '/images/privatechat.svg', tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-presence' });
+    if (conversationId) notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(conversationId)}`; notice.close(); };
+}
+socket.on('connect', async () => {
+    setConnection(true);
+    showPrivateChatToast(socketConnectedBefore ? 'Connection restored.' : 'You are online.');
+    socketConnectedBefore = true;
+    if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve) => socket.emit('conversation:join', current.id, resolve)); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } } catch {} }
+});
+socket.on('member:online', () => {
+    showPrivateChatToast('A member is online.');
+    if (document.hidden) showBrowserNotification('A member is online.');
+});
 socket.on('disconnect', () => setConnection(false));
-socket.on('connect_error', (error) => { setConnection(false); const el = document.querySelector('#send-error'); el.textContent = error.message || 'Could not connect to chat.'; el.classList.remove('d-none'); });
+socket.on('connect_error', (error) => { setConnection(false); console.warn('Live chat connection failed; HTTP history and file uploads remain available.', error.message); });
 socket.on('message:new', (message) => {
     const conversation = conversations.find((item) => item.id === message.conversationId);
     if (conversation) conversation.latestMessage = message;
+    const fromOtherMember = message.senderId !== window.privateChatUserId;
     const viewingConversation = message.conversationId === activeConversation?.id && !document.hidden;
     if (message.conversationId === activeConversation?.id) { appendMessage(message); messagesEl.scrollTop = messagesEl.scrollHeight; }
-    if (!viewingConversation && message.senderId !== window.privateChatUserId && conversation) {
+    if (fromOtherMember && conversation) {
+        showPrivateChatToast('You have a new message.', message.conversationId);
+        if (document.hidden) showBrowserNotification('You have a new message.', message.conversationId);
+    }
+    if (!viewingConversation && fromOtherMember && conversation) {
         unreadCounts[message.conversationId] = (unreadCounts[message.conversationId] || 0) + 1;
-        if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || message.conversationId !== activeConversation?.id)) {
-            const preview = message.attachment ? `Shared a file: ${message.attachment.originalFilename}` : message.content.slice(0, 140);
-            const notice = new Notification(message.senderName || conversation.name, { body: preview, icon: '/images/privatechat.svg', tag: `privatechat-${message.conversationId}`, data: { conversationId: message.conversationId } });
-            notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(message.conversationId)}`; notice.close(); };
-        }
     }
     conversations.sort((a, b) => new Date(b.latestMessage?.createdAt || 0) - new Date(a.latestMessage?.createdAt || 0));
     updateNotificationUI();

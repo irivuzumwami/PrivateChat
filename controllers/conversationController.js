@@ -152,7 +152,17 @@ exports.uploadFile = async (req, res) => {
             createdAt: created.message.createdAt,
             attachment: serializeAttachment(created.attachment)
         };
-        req.app.get('io')?.to(`conversation:${conversationId}`).emit('message:new', outgoing);
+        const io = req.app.get('io');
+        if (io) {
+            try {
+                const conversationMembers = await ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] });
+                for (const conversationMember of conversationMembers) {
+                    io.to(`user:${conversationMember.userId}`).emit('message:new', outgoing);
+                }
+            } catch (notificationError) {
+                console.error('Could not notify conversation members about uploaded file:', notificationError);
+            }
+        }
         return res.status(201).json({ success: true, message: outgoing });
     } catch (error) {
         if (stored) {

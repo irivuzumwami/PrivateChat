@@ -31,12 +31,14 @@
       </div>
       <div class="login-field login-password-field">
         <label class="form-label" for="password">Password</label>
-        <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+        <div class="password-control">
+          <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+          <button class="password-toggle" id="toggle-password" type="button" aria-controls="password" aria-pressed="false">Show</button>
+        </div>
       </div>
       <button class="btn btn-primary w-100" type="submit">Sign in <span aria-hidden="true">&rarr;</span></button>
     </form>
     <div class="text-center my-3 text-secondary small">or</div>
-    <a class="btn btn-outline-secondary w-100" href="/api/auth/google" aria-label="Sign in with Google">Continue with Google</a>
     <p class="text-center small mt-3 mb-0">New here? <a href="/create-account">Create an account</a></p>
     <p class="login-foot"><span class="login-lock" aria-hidden="true">&#9679;</span> Private conversations for three accounts.</p>
   </main>

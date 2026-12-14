@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v1';
+const CACHE_NAME = 'privatechat-static-v4';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',

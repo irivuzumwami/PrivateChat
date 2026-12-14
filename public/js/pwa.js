@@ -12,10 +12,21 @@ if ('serviceWorker' in navigator) {
 
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isSignedInPage = document.body.classList.contains('chat-page') || document.body.classList.contains('dashboard-page');
 
-if (installHelp && isAppleMobile && !isStandalone) {
-    installHelp.textContent = 'On iPhone or iPad, tap Share, then Add to Home Screen.';
+function showInstallHelp(message) {
+    if (!installHelp) return;
+    installHelp.textContent = message;
     installHelp.classList.remove('d-none');
+}
+
+if (!isStandalone && isSignedInPage) {
+    installButton?.classList.remove('d-none');
+}
+
+if (!isStandalone && isAppleMobile) {
+    installButton?.classList.remove('d-none');
+    showInstallHelp('On iPhone or iPad, tap Share, then Add to Home Screen.');
 }
 
 if (isStandalone) {
@@ -27,17 +38,24 @@ window.addEventListener('beforeinstallprompt', (event) => {
     installPrompt = event;
     installButton?.classList.remove('d-none');
     if (installHelp && !isAppleMobile) {
-        installHelp.textContent = 'Install the PrivateChat app on this device.';
-        installHelp.classList.remove('d-none');
+        showInstallHelp('Install the PrivateChat app on this device.');
     }
 });
 
 installButton?.addEventListener('click', async () => {
-    if (!installPrompt) return;
-    installPrompt.prompt();
-    await installPrompt.userChoice;
+    if (!installPrompt) {
+        showInstallHelp(isAppleMobile
+            ? 'Tap Share in your browser, then choose Add to Home Screen.'
+            : 'Open your browser menu and choose Install app or Add to Home screen.');
+        return;
+    }
+    const prompt = installPrompt;
     installPrompt = null;
-    installButton.classList.add('d-none');
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    if (choice?.outcome === 'dismissed') {
+        showInstallHelp('You can install PrivateChat later from this button or your browser menu.');
+    }
 });
 
 window.addEventListener('appinstalled', () => {

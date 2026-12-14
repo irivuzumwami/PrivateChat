@@ -63,8 +63,8 @@ exports.requestAccount = async (req, res) => {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 10 || Buffer.byteLength(password, 'utf8') > 72) {
-        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of 10 to 72 characters.' });
+    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 6 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of at least 6 characters (maximum 72 bytes).' });
     }
     try {
         if (await User.count() >= 3) return res.status(409).json({ success: false, message: 'All three PrivateChat account slots are in use.' });
@@ -91,8 +91,8 @@ exports.registerAccount = async (req, res) => {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 10 || Buffer.byteLength(password, 'utf8') > 72) {
-        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of 10 to 72 characters.' });
+    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 6 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of at least 6 characters (maximum 72 bytes).' });
     }
 
     try {
