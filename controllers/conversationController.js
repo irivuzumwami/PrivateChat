@@ -58,7 +58,7 @@ exports.createConversation = async (req, res) => {
         if (users.length !== requested.length) return res.status(400).json({ success: false, message: 'All conversation members must have active accounts.' });
         if (type === 'group') {
             const activeCount = await User.count({ where: { status: 'active' } });
-            if (requested.length !== 3 || activeCount !== 3) return res.status(400).json({ success: false, message: 'The group conversation includes all three active accounts.' });
+            if (requested.length < 2 || requested.length > 3 || requested.length !== activeCount) return res.status(400).json({ success: false, message: 'A group needs at least two active accounts and can include up to three.' });
             const existingGroup = await Conversation.findOne({ where: { type: 'group' } });
             if (existingGroup) return res.status(409).json({ success: false, message: 'The group conversation already exists.' });
         } else {

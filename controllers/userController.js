@@ -34,6 +34,8 @@ exports.createMember = async (req, res) => {
             const count = await User.count({ transaction });
             if (count >= 3) return { error: 'limit' };
             const user = await User.create({ fullName, email, passwordHash, role: 'member', status: 'active' }, { transaction });
+            const group = await Conversation.findOne({ where: { type: 'group' }, transaction, lock: transaction.LOCK.UPDATE });
+            if (group) await ConversationMember.create({ conversationId: group.id, userId: user.id }, { transaction });
             return { user };
         });
         if (created.error === 'duplicate') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
@@ -59,6 +61,40 @@ exports.updateMemberStatus = async (req, res) => {
     } catch (error) {
         console.error('Could not update member:', error);
         return res.status(500).json({ success: false, message: 'Could not update account status.' });
+    }
+};
+
+exports.updateMemberPassword = async (req, res) => {
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (password.length < 6 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Password must be at least 6 characters and no more than 72 bytes.' });
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.id)) {
+        return res.status(400).json({ success: false, message: 'Invalid account ID.' });
+    }
+    try {
+        const result = await sequelize.transaction(async (transaction) => {
+            const admin = await User.findByPk(req.session.user.id, { transaction, lock: transaction.LOCK.UPDATE });
+            const member = await User.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+            if (!admin || admin.role !== 'admin') return { error: 'forbidden' };
+            if (!member) return { error: 'missing' };
+            if (member.role !== 'member') return { error: 'admin' };
+            member.passwordHash = await bcrypt.hash(password, 12);
+            await member.save({ transaction });
+            await sequelize.query(
+                `DELETE FROM "sessions" WHERE "data"::jsonb -> 'user' ->> 'id' = :userId`,
+                { replacements: { userId: member.id }, transaction }
+            );
+            return { memberId: member.id };
+        });
+        if (result.error === 'forbidden') return res.status(403).json({ success: false, message: 'Administrator access is required.' });
+        if (result.error === 'missing') return res.status(404).json({ success: false, message: 'Member account not found.' });
+        if (result.error === 'admin') return res.status(403).json({ success: false, message: 'Use the administrator password reset tool to change the admin password.' });
+        req.app.get('io')?.in(`user:${result.memberId}`).disconnectSockets(true);
+        return res.json({ success: true, message: 'Member password updated. They must sign in again.' });
+    } catch (error) {
+        console.error('Could not update member password:', error);
+        return res.status(500).json({ success: false, message: 'Could not update member password.' });
     }
 };
 
@@ -155,7 +191,9 @@ exports.decideAccountRequest = async (req, res) => {
             if (await User.count({ transaction }) >= 3) return { error: 'limit' };
             const exists = await User.findOne({ where: sequelize.where(sequelize.fn('lower', sequelize.col('email')), accountRequest.email), transaction });
             if (exists) return { error: 'duplicate' };
-            await User.create({ fullName: accountRequest.fullName, email: accountRequest.email, passwordHash: accountRequest.passwordHash, role: 'member', status: 'active' }, { transaction });
+            const member = await User.create({ fullName: accountRequest.fullName, email: accountRequest.email, passwordHash: accountRequest.passwordHash, role: 'member', status: 'active' }, { transaction });
+            const group = await Conversation.findOne({ where: { type: 'group' }, transaction, lock: transaction.LOCK.UPDATE });
+            if (group) await ConversationMember.create({ conversationId: group.id, userId: member.id }, { transaction });
             await accountRequest.update({ status: 'approved' }, { transaction });
             return { approved: true };
         });

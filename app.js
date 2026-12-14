@@ -2,6 +2,7 @@
 require('dotenv').config();
 
 const express = require('express');
+const compression = require('compression');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
@@ -23,6 +24,9 @@ function requirePageAdmin(req, res, next) {
 }
 
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
+// Compress HTML, JSON, CSS, and JavaScript responses for smaller transfers.
+app.use(compression());
 
 // Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
 app.use(async (req, res, next) => {

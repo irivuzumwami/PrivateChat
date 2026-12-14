@@ -312,7 +312,8 @@ document.querySelector('#new-chat').addEventListener('click', async () => {
     try {
         const { users } = await api('/api/conversations/people');
         const options = document.querySelector('#people-options');
-        options.innerHTML = `<label class="people-option"><input type="radio" name="chatChoice" value="group"><span><strong>All members</strong><small>Open the shared group conversation</small></span></label>` + users.map((user) => `<label class="people-option"><input type="radio" name="chatChoice" value="${escapeHtml(user.id)}"><span><strong>${escapeHtml(user.fullName)}</strong><small>Private conversation</small></span></label>`).join('');
+        const groupOption = `<label class="people-option ${users.length ? '' : 'people-option-disabled'}"><input type="radio" name="chatChoice" value="group" ${users.length ? '' : 'disabled'}><span><strong>All members</strong><small>${users.length ? 'Open the shared group conversation' : 'A group needs at least two active accounts.'}</small></span></label>`;
+        options.innerHTML = groupOption + users.map((user) => `<label class="people-option"><input type="radio" name="chatChoice" value="${escapeHtml(user.id)}"><span><strong>${escapeHtml(user.fullName)}</strong><small>Private conversation</small></span></label>`).join('');
         document.querySelector('#create-chat-error').classList.add('d-none');
         bootstrap.Modal.getOrCreateInstance(document.querySelector('#new-chat-modal')).show();
     } catch (error) { const el = document.querySelector('#send-error'); el.textContent = error.message; el.classList.remove('d-none'); }

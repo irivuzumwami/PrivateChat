@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const { randomBytes, timingSafeEqual } = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const sequelize = require('../config/database');
-const { User, AccountRequest } = require('../models');
+const { User, AccountRequest, Conversation, ConversationMember } = require('../models');
 
 function googleClient() {
     const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_CALLBACK_URL } = process.env;
@@ -104,6 +104,8 @@ exports.registerAccount = async (req, res) => {
             if (duplicate) return { error: 'duplicate' };
             if (await User.count({ transaction }) >= 3) return { error: 'full' };
             const user = await User.create({ fullName, email, passwordHash, role: 'member', status: 'active' }, { transaction });
+            const group = await Conversation.findOne({ where: { type: 'group' }, transaction, lock: transaction.LOCK.UPDATE });
+            if (group) await ConversationMember.create({ conversationId: group.id, userId: user.id }, { transaction });
             await AccountRequest.destroy({ where: { email }, transaction });
             return { user };
         });
