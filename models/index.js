@@ -1,8 +1,11 @@
 
-const User = require('./User');
+// Keep this path's case identical to the tracked filename; Vercel runs Linux.
+const User = require('./user');
 const Conversation = require('./Conversation');
 const ConversationMember = require('./ConversationMember');
 const Message = require('./Message');
+const MessageAttachment = require('./MessageAttachment');
+const AccountRequest = require('./AccountRequest');
 
 // User relationships
 User.hasMany(Conversation, {
@@ -50,9 +53,31 @@ Message.belongsTo(Conversation, {
     foreignKey: 'conversationId'
 });
 
+Message.hasOne(MessageAttachment, {
+    foreignKey: 'messageId',
+    as: 'attachment',
+    onDelete: 'CASCADE'
+});
+
+MessageAttachment.belongsTo(Message, {
+    foreignKey: 'messageId',
+    as: 'message'
+});
+
+Conversation.hasMany(MessageAttachment, {
+    foreignKey: 'conversationId',
+    as: 'attachments'
+});
+
+MessageAttachment.belongsTo(Conversation, { foreignKey: 'conversationId' });
+User.hasMany(MessageAttachment, { foreignKey: 'senderId' });
+MessageAttachment.belongsTo(User, { foreignKey: 'senderId', as: 'sender' });
+
 module.exports = {
     User,
     Conversation,
     ConversationMember,
-    Message
+    Message,
+    MessageAttachment,
+    AccountRequest
 };

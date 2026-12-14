@@ -7,6 +7,9 @@ let loadedMessageIds = new Set();
 let unreadCounts = {};
 let readStateKey = null;
 let readState = {};
+let selectedFile = null;
+let selectedPreviewUrl = null;
+const MAX_UPLOAD_SIZE = 1_048_576;
 
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
 function setConnection(connected) {
@@ -66,9 +69,117 @@ function appendMessage(message) {
     const row = document.createElement('div'); row.className = `message-row ${own ? 'own' : ''}`;
     const bubble = document.createElement('div'); bubble.className = 'message-bubble';
     const sender = document.createElement('div'); sender.className = 'message-sender'; sender.textContent = own ? 'You' : message.senderName;
-    const content = document.createElement('div'); content.className = 'message-content'; content.textContent = message.content;
     const time = document.createElement('time'); time.className = 'message-time'; time.dateTime = message.createdAt; time.textContent = new Date(message.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    bubble.append(sender, content, time); row.append(bubble); messagesEl.append(row);
+    bubble.append(sender);
+    if (message.attachment) {
+        const card = document.createElement('div'); card.className = 'attachment-card';
+        if (['image/jpeg', 'image/png'].includes(message.attachment.mimeType)) {
+            const image = document.createElement('img'); image.className = 'attachment-image'; image.src = fileUrl(message.conversationId, message.attachment.id, true); image.alt = message.attachment.originalFilename; image.loading = 'lazy';
+            image.addEventListener('error', () => image.remove()); card.append(image);
+        }
+        const details = document.createElement('div'); details.className = 'attachment-details';
+        const icon = document.createElement('span'); icon.className = 'attachment-file-icon'; icon.textContent = fileIcon(message.attachment.mimeType);
+        const info = document.createElement('span'); info.className = 'attachment-file-info';
+        const name = document.createElement('strong'); name.className = 'attachment-name'; name.textContent = message.attachment.originalFilename;
+        const metadata = document.createElement('small'); metadata.textContent = `${message.attachment.mimeType} · ${formatFileSize(message.attachment.fileSize)}`;
+        info.append(name, metadata);
+        const download = document.createElement('a'); download.className = 'btn btn-sm btn-outline-primary attachment-download'; download.href = fileUrl(message.conversationId, message.attachment.id); download.setAttribute('download', message.attachment.originalFilename); download.textContent = 'Download';
+        details.append(icon, info, download); card.append(details); bubble.append(card);
+        if (message.content && !message.content.startsWith('📎 ')) {
+            const caption = document.createElement('div'); caption.className = 'message-content'; caption.textContent = message.content; bubble.append(caption);
+        }
+    } else {
+        const content = document.createElement('div'); content.className = 'message-content'; content.textContent = message.content;
+        bubble.append(content);
+    }
+    bubble.append(time); row.append(bubble); messagesEl.append(row);
+}
+function fileUrl(conversationId, fileId, inline = false) {
+    const url = `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(fileId)}`;
+    return inline ? `${url}?inline=1` : url;
+}
+function formatFileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+function fileIcon(mimeType) {
+    if (mimeType.startsWith('image/')) return 'IMG';
+    if (mimeType.includes('pdf')) return 'PDF';
+    if (mimeType.includes('spreadsheet') || mimeType.includes('excel')) return 'XLS';
+    if (mimeType.includes('presentation') || mimeType.includes('powerpoint')) return 'PPT';
+    if (mimeType.includes('word') || mimeType.includes('document')) return 'DOC';
+    if (mimeType.includes('zip')) return 'ZIP';
+    return 'TXT';
+}
+function setSelectedFile(file) {
+    selectedFile = file;
+    const preview = document.querySelector('#file-preview');
+    if (!file) {
+        preview.classList.add('d-none');
+        if (selectedPreviewUrl) URL.revokeObjectURL(selectedPreviewUrl);
+        selectedPreviewUrl = null;
+        document.querySelector('#selected-image-preview').classList.add('d-none');
+        document.querySelector('#selected-image-preview').removeAttribute('src');
+        document.querySelector('#file-input').value = '';
+        return;
+    }
+    document.querySelector('#file-preview-name').textContent = file.name;
+    document.querySelector('#file-preview-meta').textContent = `${file.type || 'File'} · ${formatFileSize(file.size)} · 1 MB maximum`;
+    const imagePreview = document.querySelector('#selected-image-preview');
+    if (selectedPreviewUrl) URL.revokeObjectURL(selectedPreviewUrl);
+    if (['image/jpeg', 'image/png'].includes(file.type)) {
+        selectedPreviewUrl = URL.createObjectURL(file);
+        imagePreview.src = selectedPreviewUrl;
+        imagePreview.classList.remove('d-none');
+    } else {
+        selectedPreviewUrl = null;
+        imagePreview.classList.add('d-none');
+        imagePreview.removeAttribute('src');
+    }
+    preview.classList.remove('d-none');
+}
+function uploadSelectedFile(button, input) {
+    if (!selectedFile || !activeConversation) return;
+    const file = selectedFile;
+    const progressWrap = document.querySelector('#upload-progress-wrap');
+    const progress = document.querySelector('#upload-progress');
+    const progressLabel = document.querySelector('#upload-progress-label');
+    const sendError = document.querySelector('#send-error');
+    if (file.size > MAX_UPLOAD_SIZE) { sendError.textContent = 'Files must be 1 MB (1,048,576 bytes) or smaller.'; sendError.classList.remove('d-none'); return; }
+
+    button.disabled = true; document.querySelector('#attach-file').disabled = true;
+    progressWrap.classList.remove('d-none'); progress.style.width = '0%'; progressLabel.textContent = 'Uploading file…';
+    sendError.classList.add('d-none');
+    const formData = new FormData(); formData.append('file', file, file.name); if (input.value.trim()) formData.append('caption', input.value.trim());
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/conversations/${encodeURIComponent(activeConversation.id)}/files`);
+    xhr.upload.addEventListener('progress', (event) => {
+        if (!event.lengthComputable) return;
+        const percent = Math.round((event.loaded / event.total) * 100);
+        progress.style.width = `${percent}%`; progress.setAttribute('aria-valuenow', String(percent));
+        progressLabel.textContent = `Uploading… ${percent}%`;
+    });
+    xhr.addEventListener('load', () => {
+        let result;
+        try { result = JSON.parse(xhr.responseText); } catch { result = { message: 'Upload failed. Please try again.' }; }
+        if (xhr.status < 200 || xhr.status >= 300) {
+            sendError.textContent = result.message || 'Upload failed. Please try again.'; sendError.classList.remove('d-none');
+            progressWrap.classList.add('d-none'); button.disabled = false; document.querySelector('#attach-file').disabled = false;
+            return;
+        }
+        progress.style.width = '100%'; progressLabel.textContent = 'Upload complete';
+        input.value = '';
+        setSelectedFile(null); document.querySelector('#attach-file').disabled = false;
+        button.disabled = false;
+        setTimeout(() => progressWrap.classList.add('d-none'), 800);
+        loadConversations();
+    });
+    xhr.addEventListener('error', () => {
+        sendError.textContent = 'Upload failed. Check your connection and try again.'; sendError.classList.remove('d-none');
+        progressWrap.classList.add('d-none'); button.disabled = false; document.querySelector('#attach-file').disabled = false;
+    });
+    xhr.send(formData);
 }
 async function loadHistory(conversationId) {
     messagesEl.innerHTML = ''; loadedMessageIds = new Set();
@@ -111,7 +222,8 @@ socket.on('message:new', (message) => {
     if (!viewingConversation && message.senderId !== window.privateChatUserId && conversation) {
         unreadCounts[message.conversationId] = (unreadCounts[message.conversationId] || 0) + 1;
         if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || message.conversationId !== activeConversation?.id)) {
-            const notice = new Notification(message.senderName || conversation.name, { body: message.content.slice(0, 140), icon: '/images/privatechat.svg', tag: `privatechat-${message.conversationId}`, data: { conversationId: message.conversationId } });
+            const preview = message.attachment ? `Shared a file: ${message.attachment.originalFilename}` : message.content.slice(0, 140);
+            const notice = new Notification(message.senderName || conversation.name, { body: preview, icon: '/images/privatechat.svg', tag: `privatechat-${message.conversationId}`, data: { conversationId: message.conversationId } });
             notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(message.conversationId)}`; notice.close(); };
         }
     }
@@ -119,8 +231,10 @@ socket.on('message:new', (message) => {
     updateNotificationUI();
 });
 document.querySelector('#message-form').addEventListener('submit', (event) => {
-    event.preventDefault(); const input = document.querySelector('#message-input'); const content = input.value.trim(); if (!content || !activeConversation) return;
-    const button = event.currentTarget.querySelector('button'); button.disabled = true;
+    event.preventDefault(); const input = document.querySelector('#message-input'); const content = input.value.trim(); const button = document.querySelector('#send-message');
+    if (selectedFile) { uploadSelectedFile(button, input); return; }
+    if (!content || !activeConversation) return;
+    button.disabled = true;
     socket.timeout(8000).emit('message:send', { conversationId: activeConversation.id, content }, (error, result) => {
         button.disabled = false;
         if (error) { const el = document.querySelector('#send-error'); el.textContent = 'Message could not be sent. Check your connection and retry.'; el.classList.remove('d-none'); return; }
@@ -128,6 +242,17 @@ document.querySelector('#message-form').addEventListener('submit', (event) => {
         input.value = ''; document.querySelector('#send-error').classList.add('d-none');
     });
 });
+
+document.querySelector('#attach-file').addEventListener('click', () => document.querySelector('#file-input').click());
+document.querySelector('#file-input').addEventListener('change', (event) => {
+    const file = event.target.files?.[0];
+    if (file && file.size > MAX_UPLOAD_SIZE) {
+        const error = document.querySelector('#send-error'); error.textContent = 'Files must be 1 MB (1,048,576 bytes) or smaller.'; error.classList.remove('d-none');
+        setSelectedFile(null); return;
+    }
+    document.querySelector('#send-error').classList.add('d-none'); setSelectedFile(file || null);
+});
+document.querySelector('#cancel-file').addEventListener('click', () => setSelectedFile(null));
 
 document.querySelector('#new-chat').addEventListener('click', async () => {
     try {

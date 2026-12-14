@@ -1,5 +1,8 @@
 const { Op } = require('sequelize');
-const { User, Conversation, ConversationMember, Message } = require('../models');
+const { User, Conversation, ConversationMember, Message, MessageAttachment } = require('../models');
+const sequelize = require('../config/database');
+const { validateUploadedFile, MAX_FILE_SIZE } = require('../services/fileValidation');
+const { storeFile, readStoredFile, removeStoredFile } = require('../services/fileStorage');
 
 async function isMember(conversationId, userId) {
     return Boolean(await ConversationMember.findOne({ where: { conversationId, userId } }));
@@ -13,14 +16,14 @@ exports.listConversations = async (req, res) => {
         const result = await Promise.all(conversations.map(async (conversation) => {
             const [memberships, latest] = await Promise.all([
                 ConversationMember.findAll({ where: { conversationId: conversation.id }, include: [{ model: User, attributes: ['id', 'fullName', 'status'] }] }),
-                Message.findOne({ where: { conversationId: conversation.id }, include: [{ model: User, as: 'sender', attributes: ['fullName'] }], order: [['createdAt', 'DESC']] })
+                Message.findOne({ where: { conversationId: conversation.id }, include: [{ model: User, as: 'sender', attributes: ['fullName'] }, { model: MessageAttachment, as: 'attachment' }], order: [['createdAt', 'DESC']] })
             ]);
             let name = conversation.name;
             if (conversation.type === 'private') {
                 const other = memberships.find((membership) => membership.userId !== req.session.user.id);
                 name = other?.User?.fullName || 'Private conversation';
             }
-            return { id: conversation.id, name: name || 'Group conversation', type: conversation.type, latestMessage: latest ? { content: latest.content, senderId: latest.senderId, senderName: latest.sender?.fullName || 'Member', createdAt: latest.createdAt } : null };
+            return { id: conversation.id, name: name || 'Group conversation', type: conversation.type, latestMessage: latest ? { content: latest.content, senderId: latest.senderId, senderName: latest.sender?.fullName || 'Member', createdAt: latest.createdAt, attachment: latest.attachment ? { originalFilename: latest.attachment.originalFilename } : null } : null };
         }));
         result.sort((a, b) => new Date(b.latestMessage?.createdAt || 0) - new Date(a.latestMessage?.createdAt || 0));
         res.json({ success: true, conversations: result });
@@ -86,11 +89,109 @@ exports.getMessages = async (req, res) => {
                 ...(req.query.beforeId ? [{ createdAt: timestamp, id: { [Op.lt]: req.query.beforeId } }] : [])
             ] }];
         }
-        const rows = await Message.findAll({ where, include: [{ model: User, as: 'sender', attributes: ['id', 'fullName'] }], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit });
-        res.json({ success: true, messages: rows.reverse().map((message) => ({ id: message.id, conversationId: message.conversationId, senderId: message.senderId, senderName: message.sender?.fullName || 'Member', content: message.content, createdAt: message.createdAt })) });
+        const rows = await Message.findAll({ where, include: [{ model: User, as: 'sender', attributes: ['id', 'fullName'] }, { model: MessageAttachment, as: 'attachment' }], order: [['createdAt', 'DESC'], ['id', 'DESC']], limit });
+        res.json({ success: true, messages: rows.reverse().map((message) => ({ id: message.id, conversationId: message.conversationId, senderId: message.senderId, senderName: message.sender?.fullName || 'Member', content: message.content, createdAt: message.createdAt, attachment: message.attachment ? serializeAttachment(message.attachment) : null })) });
     } catch (error) {
         console.error('Could not load messages:', error);
         res.status(500).json({ success: false, message: 'Could not load messages.' });
+    }
+};
+
+function serializeAttachment(attachment) {
+    return {
+        id: attachment.id,
+        originalFilename: attachment.originalFilename,
+        mimeType: attachment.mimeType,
+        fileSize: attachment.fileSize,
+        uploadedAt: attachment.uploadedAt
+    };
+}
+
+exports.uploadFile = async (req, res) => {
+    const conversationId = req.params.id;
+    const senderId = req.session.user.id;
+    if (!req.file) return res.status(400).json({ success: false, message: 'Choose a file before uploading.' });
+
+    let stored;
+    try {
+        if (!await isMember(conversationId, senderId)) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
+        const validated = await validateUploadedFile(req.file);
+        if (req.file.size > MAX_FILE_SIZE) return res.status(413).json({ success: false, message: 'Files must be 1 MB (1,048,576 bytes) or smaller.' });
+        stored = await storeFile(req.file.buffer, validated.extension, validated.mimeType);
+
+        const created = await sequelize.transaction(async (transaction) => {
+            const user = await User.findByPk(senderId, { attributes: ['id', 'fullName', 'status'], transaction });
+            if (!user || user.status !== 'active') throw new Error('This account is not active.');
+            const caption = typeof req.body.caption === 'string' ? req.body.caption.trim() : '';
+            if (caption.length > 4000) throw new Error('The file caption is too long.');
+            const message = await Message.create({
+                conversationId,
+                senderId,
+                content: caption || `📎 ${validated.originalFilename}`,
+                messageType: 'text'
+            }, { transaction });
+            const attachment = await MessageAttachment.create({
+                messageId: message.id,
+                conversationId,
+                senderId,
+                originalFilename: validated.originalFilename,
+                storageKey: stored.storageKey,
+                storageProvider: stored.storageProvider,
+                mimeType: validated.mimeType,
+                fileSize: req.file.size
+            }, { transaction });
+            return { message, attachment, user };
+        });
+
+        const outgoing = {
+            id: created.message.id,
+            conversationId,
+            senderId,
+            senderName: created.user.fullName,
+            content: created.message.content,
+            createdAt: created.message.createdAt,
+            attachment: serializeAttachment(created.attachment)
+        };
+        req.app.get('io')?.to(`conversation:${conversationId}`).emit('message:new', outgoing);
+        return res.status(201).json({ success: true, message: outgoing });
+    } catch (error) {
+        if (stored) {
+            try { await removeStoredFile({ ...stored, storageKey: stored.storageKey }); }
+            catch (cleanupError) { console.error('Could not remove unlinked upload:', cleanupError.message); }
+        }
+        if (error.message === 'This account is not active.') return res.status(403).json({ success: false, message: error.message });
+        if (['The filename is empty or too long.', 'This file type is not supported.', 'The file type does not match its filename.', 'The file contents do not match a supported file type.', 'The file caption is too long.'].includes(error.message)) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
+        console.error('Could not upload attachment:', error);
+        return res.status(500).json({ success: false, message: 'Could not upload this file. Check private storage configuration and try again.' });
+    }
+};
+
+exports.downloadFile = async (req, res) => {
+    try {
+        if (!await isMember(req.params.id, req.session.user.id)) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
+        const attachment = await MessageAttachment.findOne({ where: { id: req.params.fileId, conversationId: req.params.id } });
+        if (!attachment) return res.status(404).json({ success: false, message: 'File not found.' });
+
+        const stream = await readStoredFile(attachment);
+        if (!stream) return res.status(404).json({ success: false, message: 'Stored file was not found.' });
+
+        const wantsInline = req.query.inline === '1' && ['image/jpeg', 'image/png'].includes(attachment.mimeType);
+        const asciiFallback = attachment.originalFilename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+        res.set({
+            'Content-Type': wantsInline ? attachment.mimeType : 'application/octet-stream',
+            'Content-Length': String(attachment.fileSize),
+            'Content-Disposition': `${wantsInline ? 'inline' : 'attachment'}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(attachment.originalFilename)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+            'Cache-Control': 'private, no-store'
+        });
+        stream.on('error', (error) => { console.error('File stream failed:', error); if (!res.headersSent) res.status(500).end(); else res.destroy(error); });
+        return stream.pipe(res);
+    } catch (error) {
+        console.error('Could not download attachment:', error);
+        return res.status(500).json({ success: false, message: 'Could not download this file.' });
     }
 };
 

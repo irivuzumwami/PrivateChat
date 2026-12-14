@@ -23,12 +23,13 @@ const sequelize = new Sequelize(
             ssl: {
                 rejectUnauthorized: false
             },
-            connectionTimeoutMillis: 10000
+            // Give Neon time to wake a scaled-to-zero compute on a cold start.
+            connectionTimeoutMillis: 20000
         },
         pool: {
             max: 2,
             min: 0,
-            acquire: 15000,
+            acquire: 30000,
             idle: 10000
         }
     }

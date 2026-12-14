@@ -2,8 +2,13 @@
 require('dotenv').config();
 
 const express = require('express');
+const http = require('http');
 const path = require('path');
+const { Server } = require('socket.io');
 const { sessionMiddleware } = require('./config/session');
+const initializeDatabase = require('./config/initializeDatabase');
+const attachChatSocket = require('./sockets/chatSocket');
+const configureSocketAdapter = require('./services/socketAdapter');
 
 const app = express();
 
@@ -16,6 +21,19 @@ function requirePageAdmin(req, res, next) {
     if (req.session.user?.role !== 'admin') return res.redirect('/chat');
     next();
 }
+
+if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
+// Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
+app.use(async (req, res, next) => {
+    try {
+        await initializeDatabase();
+        next();
+    } catch (error) {
+        console.error('Database initialization failed:', error.name, error.original?.code || 'database error');
+        res.status(503).send('PrivateChat is temporarily unavailable. Please try again shortly.');
+    }
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -36,6 +54,11 @@ app.get('/login', (req, res) => {
     res.sendFile(path.join(__dirname, 'views', 'login.html'));
 });
 
+app.get('/create-account', (req, res) => {
+    if (req.session.user) return res.redirect(req.session.user.role === 'admin' ? '/admin' : '/chat');
+    res.sendFile(path.join(__dirname, 'views', 'create-account.html'));
+});
+
 app.get('/admin', requirePageAuth, requirePageAdmin, (req, res) => {
     res.sendFile(path.join(__dirname, 'views', 'admin.html'));
 });
@@ -44,4 +67,16 @@ app.get('/chat', requirePageAuth, (req, res) => {
     res.sendFile(path.join(__dirname, 'views', 'chat.html'));
 });
 
-module.exports = app;
+// Export the HTTP server so Vercel can preserve Socket.IO upgrade handling.
+const server = http.createServer(app);
+const io = new Server(server);
+app.set('io', io);
+const socketAdapterReady = configureSocketAdapter(io);
+io.use(async (socket, next) => {
+    const status = await socketAdapterReady;
+    if (!status.ready) return next(new Error('Realtime service is not configured. Please notify the administrator.'));
+    next();
+});
+attachChatSocket(io, sessionMiddleware);
+
+module.exports = server;

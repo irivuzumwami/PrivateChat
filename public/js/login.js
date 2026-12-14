@@ -1,6 +1,9 @@
 const form = document.querySelector('#login-form');
 const notice = document.querySelector('#notice');
 function showNotice(message, type = 'danger') { notice.className = `alert alert-${type}`; notice.textContent = message; }
+const oauthErrors = { 'google-not-configured': 'Google sign-in is not configured yet.', 'google-unapproved': 'This Google email is not an approved PrivateChat account.', 'google-denied': 'Google sign-in was cancelled or denied.', 'google-state': 'Google sign-in could not be verified. Please try again.', 'google-verification': 'Google did not verify the email for this sign-in.', 'google-session': 'Could not create a secure sign-in session.', 'google-failed': 'Google sign-in failed. Please try again.' };
+const oauthError = new URLSearchParams(location.search).get('error');
+if (oauthError && oauthErrors[oauthError]) showNotice(oauthErrors[oauthError]);
 fetch('/api/auth/me').then(async (response) => { if (response.ok) { const data = await response.json(); window.location.replace(data.user.role === 'admin' ? '/admin' : '/chat'); } }).catch(() => {});
 form.addEventListener('submit', async (event) => {
     event.preventDefault();

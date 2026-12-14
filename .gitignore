@@ -13,3 +13,6 @@ logs/
 
 # Generated files
 .DS_Store
+private_uploads/
+.vercel
+.env*

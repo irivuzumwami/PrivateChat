@@ -1,6 +1,8 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
-const { listConversations, listPeople, createConversation, getMessages } = require('../controllers/conversationController');
+const { listConversations, listPeople, createConversation, getMessages, uploadFile, downloadFile } = require('../controllers/conversationController');
+const { receiveSingleFile } = require('../middleware/fileUpload');
+const { requireActiveConversationMember } = require('../middleware/conversationMember');
 const router = express.Router();
 router.use(requireAuth);
 router.get('/', listConversations);
@@ -8,5 +10,7 @@ router.get('/people', listPeople);
 router.post('/', createConversation);
 router.get('/:id/unread-count', require('../controllers/conversationController').getUnreadCount);
 router.post('/:id/read', require('../controllers/conversationController').markConversationRead);
+router.post('/:id/files', requireActiveConversationMember, receiveSingleFile, uploadFile);
+router.get('/:id/files/:fileId', requireActiveConversationMember, downloadFile);
 router.get('/:id/messages', getMessages);
 module.exports = router;

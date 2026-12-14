@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { Op, Transaction } = require('sequelize');
 const sequelize = require('../config/database');
-const { User } = require('../models');
+const { User, AccountRequest } = require('../models');
 
 const publicUserFields = ['id', 'fullName', 'email', 'role', 'status', 'createdAt'];
 
@@ -58,5 +58,45 @@ exports.updateMemberStatus = async (req, res) => {
     } catch (error) {
         console.error('Could not update member:', error);
         return res.status(500).json({ success: false, message: 'Could not update account status.' });
+    }
+};
+
+exports.listAccountRequests = async (req, res) => {
+    try {
+        const requests = await AccountRequest.findAll({ where: { status: 'pending' }, attributes: ['id', 'fullName', 'email', 'status', 'createdAt'], order: [['createdAt', 'ASC']] });
+        res.json({ success: true, requests });
+    } catch (error) {
+        console.error('Could not list account requests:', error.name);
+        res.status(500).json({ success: false, message: 'Could not load account requests.' });
+    }
+};
+
+exports.decideAccountRequest = async (req, res) => {
+    const action = req.body.action;
+    if (!['approve', 'reject'].includes(action)) return res.status(400).json({ success: false, message: 'Choose approve or reject.' });
+    try {
+        const result = await sequelize.transaction(async (transaction) => {
+            // Serialize approvals/member creation using the same admin-row lock.
+            await User.findByPk(req.session.user.id, { transaction, lock: transaction.LOCK.UPDATE });
+            const accountRequest = await AccountRequest.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+            if (!accountRequest || accountRequest.status !== 'pending') return { error: 'missing' };
+            if (action === 'reject') {
+                await accountRequest.update({ status: 'rejected' }, { transaction });
+                return { rejected: true };
+            }
+            if (await User.count({ transaction }) >= 3) return { error: 'limit' };
+            const exists = await User.findOne({ where: sequelize.where(sequelize.fn('lower', sequelize.col('email')), accountRequest.email), transaction });
+            if (exists) return { error: 'duplicate' };
+            await User.create({ fullName: accountRequest.fullName, email: accountRequest.email, passwordHash: accountRequest.passwordHash, role: 'member', status: 'active' }, { transaction });
+            await accountRequest.update({ status: 'approved' }, { transaction });
+            return { approved: true };
+        });
+        if (result.error === 'missing') return res.status(404).json({ success: false, message: 'Pending request not found.' });
+        if (result.error === 'limit') return res.status(409).json({ success: false, message: 'PrivateChat is limited to three accounts.' });
+        if (result.error === 'duplicate') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+        return res.json({ success: true, message: result.approved ? 'Account request approved and account created.' : 'Account request rejected.' });
+    } catch (error) {
+        console.error('Could not decide account request:', error.name);
+        res.status(500).json({ success: false, message: 'Could not update this account request.' });
     }
 };
