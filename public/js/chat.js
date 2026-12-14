@@ -1,0 +1,178 @@
+const list = document.querySelector('#conversation-list');
+const messagesEl = document.querySelector('#messages');
+const socket = io({ reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 700, reconnectionDelayMax: 5000 });
+let conversations = [];
+let activeConversation = null;
+let loadedMessageIds = new Set();
+let unreadCounts = {};
+let readStateKey = null;
+let readState = {};
+
+function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
+function setConnection(connected) {
+    document.querySelector('#connection-label').textContent = connected ? 'Connected' : 'Reconnecting…';
+    document.querySelector('#connection-dot').classList.toggle('offline', !connected);
+}
+async function api(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (response.status === 401) { location.replace('/login'); throw new Error('Your session has expired.'); }
+    if (!response.ok) throw new Error(data.message || 'Request failed.');
+    return data;
+}
+function renderConversations() {
+    if (!conversations.length) { list.innerHTML = '<div class="empty-list">No conversations yet.<br>Start one with a member.</div>'; return; }
+    list.innerHTML = conversations.map((conversation) => `<button class="conversation-item ${activeConversation?.id === conversation.id ? 'selected' : ''}" data-id="${escapeHtml(conversation.id)}"><span class="avatar">${escapeHtml((conversation.name || 'P').slice(0, 1).toUpperCase())}</span><span class="conversation-copy"><span class="conversation-name">${escapeHtml(conversation.name)}</span><span class="conversation-preview">${escapeHtml(conversation.latestMessage?.content || (conversation.type === 'group' ? 'Group conversation' : 'No messages yet'))}</span></span>${unreadCounts[conversation.id] ? `<span class="conversation-unread" aria-label="${unreadCounts[conversation.id]} unread messages">${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</span>` : ''}<span class="conversation-time">${conversation.latestMessage ? timeShort(conversation.latestMessage.createdAt) : ''}</span></button>`).join('');
+}
+function timeShort(value) { const date = new Date(value); return date.toLocaleDateString() === new Date().toLocaleDateString() ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString([], { month: 'short', day: 'numeric' }); }
+async function loadConversations() {
+    try {
+        const data = await api('/api/conversations'); conversations = data.conversations;
+        await Promise.all(conversations.map(async (conversation) => {
+            const after = readState[conversation.id];
+            const url = new URL(`/api/conversations/${encodeURIComponent(conversation.id)}/unread-count`, location.origin);
+            if (after) url.searchParams.set('after', after);
+            const result = await api(url); unreadCounts[conversation.id] = result.count;
+        }));
+        updateNotificationUI();
+    }
+    catch (error) { list.innerHTML = `<div class="empty-list">${escapeHtml(error.message)}</div>`; }
+    renderConversations();
+}
+function updateNotificationUI() {
+    const total = Object.values(unreadCounts).reduce((sum, value) => sum + value, 0);
+    const badge = document.querySelector('#unread-total');
+    badge.textContent = total > 99 ? '99+' : String(total); badge.classList.toggle('d-none', total === 0);
+    document.querySelector('#notification-bell').setAttribute('aria-label', total ? `${total} unread messages` : 'Notifications');
+    document.title = total ? `(${total > 99 ? '99+' : total}) PrivateChat` : 'Messages · PrivateChat';
+    if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
+    if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+    const items = conversations.filter((conversation) => unreadCounts[conversation.id]);
+    document.querySelector('#notification-items').innerHTML = items.length ? items.map((conversation) => `<button class="notification-item" data-notification-id="${escapeHtml(conversation.id)}"><span class="notification-dot"></span><span><strong>${escapeHtml(conversation.latestMessage?.senderName || conversation.name)}</strong><small>${escapeHtml(conversation.latestMessage?.content || 'New message')}</small></span><b>${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</b></button>`).join('') : '<p class="notification-empty">You are all caught up.</p>';
+    document.querySelector('#mark-all-read').disabled = items.length === 0;
+    renderConversations();
+}
+async function markConversationRead(conversationId) {
+    const result = await api(`/api/conversations/${encodeURIComponent(conversationId)}/read`, { method: 'POST' });
+    readState[conversationId] = result.readAt;
+    localStorage.setItem(readStateKey, JSON.stringify(readState));
+    unreadCounts[conversationId] = 0;
+    updateNotificationUI();
+}
+function appendMessage(message) {
+    if (loadedMessageIds.has(message.id)) return;
+    loadedMessageIds.add(message.id);
+    const own = message.senderId === window.privateChatUserId;
+    const row = document.createElement('div'); row.className = `message-row ${own ? 'own' : ''}`;
+    const bubble = document.createElement('div'); bubble.className = 'message-bubble';
+    const sender = document.createElement('div'); sender.className = 'message-sender'; sender.textContent = own ? 'You' : message.senderName;
+    const content = document.createElement('div'); content.className = 'message-content'; content.textContent = message.content;
+    const time = document.createElement('time'); time.className = 'message-time'; time.dateTime = message.createdAt; time.textContent = new Date(message.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    bubble.append(sender, content, time); row.append(bubble); messagesEl.append(row);
+}
+async function loadHistory(conversationId) {
+    messagesEl.innerHTML = ''; loadedMessageIds = new Set();
+    let before; let beforeId; let pages = [];
+    do {
+        const url = new URL(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, location.origin);
+        url.searchParams.set('limit', '100'); if (before) { url.searchParams.set('before', before); url.searchParams.set('beforeId', beforeId); }
+        const data = await api(url, { headers: { Accept: 'application/json' } });
+        pages.unshift(data.messages); before = data.messages.length === 100 ? data.messages[0].createdAt : null; beforeId = data.messages.length === 100 ? data.messages[0].id : null;
+    } while (before);
+    for (const page of pages) for (const message of page) appendMessage(message);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+async function openConversation(conversation) {
+    activeConversation = conversation; renderConversations();
+    document.querySelector('#chat-empty').classList.add('d-none'); document.querySelector('#active-chat').classList.remove('d-none');
+    document.querySelector('#active-name').textContent = conversation.name;
+    document.querySelector('#active-subtitle').textContent = conversation.type === 'group' ? 'Three member group' : 'Private conversation';
+    document.querySelector('#active-avatar').textContent = (conversation.name || 'P').slice(0, 1).toUpperCase();
+    document.querySelector('.chat-shell').classList.add('mobile-chat-open');
+    const errorEl = document.querySelector('#send-error'); errorEl.classList.add('d-none');
+    try {
+        if (!socket.connected) await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('Connection timed out. Please retry.')), 8000); socket.once('connect', () => { clearTimeout(timer); resolve(); }); socket.once('connect_error', (error) => { clearTimeout(timer); reject(error); }); });
+        const joined = await new Promise((resolve) => socket.emit('conversation:join', conversation.id, resolve));
+        if (!joined?.success) throw new Error(joined?.message || 'Could not open this conversation.');
+        await loadHistory(conversation.id);
+        await markConversationRead(conversation.id);
+        document.querySelector('#message-input').focus();
+    } catch (error) { errorEl.textContent = error.message; errorEl.classList.remove('d-none'); }
+}
+list.addEventListener('click', (event) => { const button = event.target.closest('[data-id]'); const conversation = conversations.find((item) => item.id === button?.dataset.id); if (conversation) openConversation(conversation); });
+socket.on('connect', async () => { setConnection(true); if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve) => socket.emit('conversation:join', current.id, resolve)); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } } catch {} } });
+socket.on('disconnect', () => setConnection(false));
+socket.on('connect_error', (error) => { setConnection(false); const el = document.querySelector('#send-error'); el.textContent = error.message || 'Could not connect to chat.'; el.classList.remove('d-none'); });
+socket.on('message:new', (message) => {
+    const conversation = conversations.find((item) => item.id === message.conversationId);
+    if (conversation) conversation.latestMessage = message;
+    const viewingConversation = message.conversationId === activeConversation?.id && !document.hidden;
+    if (message.conversationId === activeConversation?.id) { appendMessage(message); messagesEl.scrollTop = messagesEl.scrollHeight; }
+    if (!viewingConversation && message.senderId !== window.privateChatUserId && conversation) {
+        unreadCounts[message.conversationId] = (unreadCounts[message.conversationId] || 0) + 1;
+        if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || message.conversationId !== activeConversation?.id)) {
+            const notice = new Notification(message.senderName || conversation.name, { body: message.content.slice(0, 140), icon: '/images/privatechat.svg', tag: `privatechat-${message.conversationId}`, data: { conversationId: message.conversationId } });
+            notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(message.conversationId)}`; notice.close(); };
+        }
+    }
+    conversations.sort((a, b) => new Date(b.latestMessage?.createdAt || 0) - new Date(a.latestMessage?.createdAt || 0));
+    updateNotificationUI();
+});
+document.querySelector('#message-form').addEventListener('submit', (event) => {
+    event.preventDefault(); const input = document.querySelector('#message-input'); const content = input.value.trim(); if (!content || !activeConversation) return;
+    const button = event.currentTarget.querySelector('button'); button.disabled = true;
+    socket.timeout(8000).emit('message:send', { conversationId: activeConversation.id, content }, (error, result) => {
+        button.disabled = false;
+        if (error) { const el = document.querySelector('#send-error'); el.textContent = 'Message could not be sent. Check your connection and retry.'; el.classList.remove('d-none'); return; }
+        if (!result?.success) { const el = document.querySelector('#send-error'); el.textContent = result?.message || 'Message could not be sent.'; el.classList.remove('d-none'); return; }
+        input.value = ''; document.querySelector('#send-error').classList.add('d-none');
+    });
+});
+
+document.querySelector('#new-chat').addEventListener('click', async () => {
+    try {
+        const { users } = await api('/api/conversations/people');
+        const options = document.querySelector('#people-options');
+        options.innerHTML = `<label class="people-option"><input type="radio" name="chatChoice" value="group"><span><strong>All members</strong><small>Open the shared group conversation</small></span></label>` + users.map((user) => `<label class="people-option"><input type="radio" name="chatChoice" value="${escapeHtml(user.id)}"><span><strong>${escapeHtml(user.fullName)}</strong><small>Private conversation</small></span></label>`).join('');
+        document.querySelector('#create-chat-error').classList.add('d-none');
+        bootstrap.Modal.getOrCreateInstance(document.querySelector('#new-chat-modal')).show();
+    } catch (error) { const el = document.querySelector('#send-error'); el.textContent = error.message; el.classList.remove('d-none'); }
+});
+document.querySelector('#new-chat-form').addEventListener('submit', async (event) => {
+    event.preventDefault(); const choice = event.currentTarget.querySelector('input[name="chatChoice"]:checked'); const error = document.querySelector('#create-chat-error');
+    if (!choice) { error.textContent = 'Choose a member or the group.'; error.classList.remove('d-none'); return; }
+    try {
+        const type = choice.value === 'group' ? 'group' : 'private';
+        await api('/api/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, memberIds: type === 'group' ? [] : [choice.value] }) });
+        bootstrap.Modal.getInstance(document.querySelector('#new-chat-modal')).hide(); await loadConversations();
+        const conversation = conversations.find((item) => type === 'group' ? item.type === 'group' : item.type === 'private' && item.name === choice.nextElementSibling.querySelector('strong').textContent);
+        if (conversation) openConversation(conversation);
+    } catch (err) {
+        if (err.message.includes('already exists')) { bootstrap.Modal.getInstance(document.querySelector('#new-chat-modal')).hide(); await loadConversations(); }
+        else { error.textContent = err.message; error.classList.remove('d-none'); }
+    }
+});
+document.querySelector('#back-to-list').addEventListener('click', () => document.querySelector('.chat-shell').classList.remove('mobile-chat-open'));
+document.querySelector('#logout').addEventListener('click', async () => { try { await fetch('/api/auth/logout', { method: 'POST' }); } finally { socket.disconnect(); location.replace('/login'); } });
+const bell = document.querySelector('#notification-bell');
+bell.addEventListener('click', () => { const menu = document.querySelector('#notification-menu'); const opening = menu.classList.contains('d-none'); menu.classList.toggle('d-none', !opening); bell.setAttribute('aria-expanded', String(opening)); });
+document.addEventListener('click', (event) => { if (!event.target.closest('.notification-wrap')) { document.querySelector('#notification-menu').classList.add('d-none'); bell.setAttribute('aria-expanded', 'false'); } });
+document.querySelector('#notification-items').addEventListener('click', (event) => { const button = event.target.closest('[data-notification-id]'); const conversation = conversations.find((item) => item.id === button?.dataset.notificationId); if (conversation) { document.querySelector('#notification-menu').classList.add('d-none'); openConversation(conversation); } });
+document.querySelector('#mark-all-read').addEventListener('click', async () => { try { await Promise.all(conversations.filter((item) => unreadCounts[item.id]).map((item) => markConversationRead(item.id))); } catch (error) { const el = document.querySelector('#send-error'); el.textContent = error.message; el.classList.remove('d-none'); } });
+document.querySelector('#enable-browser-notifications').addEventListener('click', async () => {
+    const note = document.querySelector('#notification-permission-note');
+    if (!('Notification' in window)) { note.textContent = 'Desktop notifications are not supported by this browser.'; return; }
+    if (Notification.permission === 'granted') { note.textContent = 'Desktop notifications are enabled.'; return; }
+    if (Notification.permission === 'denied') { note.textContent = 'Notifications are blocked in browser settings.'; return; }
+    const permission = await Notification.requestPermission();
+    note.textContent = permission === 'granted' ? 'Desktop notifications are enabled.' : 'Desktop notifications were not enabled.';
+});
+api('/api/auth/me').then(async ({ user }) => {
+    window.privateChatUserId = user.id;
+    readStateKey = `privatechat.read.${user.id}`;
+    try { readState = JSON.parse(localStorage.getItem(readStateKey) || '{}'); } catch { readState = {}; }
+    await loadConversations();
+    const requestedConversation = new URLSearchParams(location.search).get('conversation');
+    const selected = conversations.find((item) => item.id === requestedConversation);
+    if (selected) openConversation(selected);
+}).catch(() => location.replace('/login'));

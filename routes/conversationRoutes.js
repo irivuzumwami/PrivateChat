@@ -1,0 +1,12 @@
+const express = require('express');
+const { requireAuth } = require('../middleware/auth');
+const { listConversations, listPeople, createConversation, getMessages } = require('../controllers/conversationController');
+const router = express.Router();
+router.use(requireAuth);
+router.get('/', listConversations);
+router.get('/people', listPeople);
+router.post('/', createConversation);
+router.get('/:id/unread-count', require('../controllers/conversationController').getUnreadCount);
+router.post('/:id/read', require('../controllers/conversationController').markConversationRead);
+router.get('/:id/messages', getMessages);
+module.exports = router;

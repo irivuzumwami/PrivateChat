@@ -1,0 +1,62 @@
+const bcrypt = require('bcryptjs');
+const { Op, Transaction } = require('sequelize');
+const sequelize = require('../config/database');
+const { User } = require('../models');
+
+const publicUserFields = ['id', 'fullName', 'email', 'role', 'status', 'createdAt'];
+
+exports.listUsers = async (req, res) => {
+    try {
+        const users = await User.findAll({ attributes: publicUserFields, order: [['createdAt', 'ASC']] });
+        res.json({ success: true, total: users.length, users });
+    } catch (error) {
+        console.error('Could not list accounts:', error);
+        res.status(500).json({ success: false, message: 'Could not load accounts.' });
+    }
+};
+
+exports.createMember = async (req, res) => {
+    const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!fullName || fullName.length > 100 || !email || email.length > 150 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 8) {
+        return res.status(400).json({ success: false, message: 'Enter a valid name and email, and a password of at least 8 characters.' });
+    }
+
+    try {
+        const passwordHash = await bcrypt.hash(password, 12);
+        const created = await sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED }, async (transaction) => {
+            // Lock this administrator row so concurrent create requests cannot pass the account limit together.
+            await User.findByPk(req.session.user.id, { transaction, lock: transaction.LOCK.UPDATE });
+            const existing = await User.findOne({ where: sequelize.where(sequelize.fn('lower', sequelize.col('email')), email), transaction });
+            if (existing) return { error: 'duplicate' };
+            const count = await User.count({ transaction });
+            if (count >= 3) return { error: 'limit' };
+            const user = await User.create({ fullName, email, passwordHash, role: 'member', status: 'active' }, { transaction });
+            return { user };
+        });
+        if (created.error === 'duplicate') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+        if (created.error === 'limit') return res.status(409).json({ success: false, message: 'PrivateChat is limited to three accounts.' });
+        return res.status(201).json({ success: true, message: 'Member account created.', user: { id: created.user.id, fullName: created.user.fullName, email: created.user.email, role: created.user.role, status: created.user.status } });
+    } catch (error) {
+        if (error.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+        console.error('Could not create member:', error);
+        return res.status(500).json({ success: false, message: 'Could not create member account.' });
+    }
+};
+
+exports.updateMemberStatus = async (req, res) => {
+    const { status } = req.body;
+    if (!['active', 'disabled'].includes(status)) return res.status(400).json({ success: false, message: 'Status must be active or disabled.' });
+    try {
+        const user = await User.findByPk(req.params.id);
+        if (!user) return res.status(404).json({ success: false, message: 'Account not found.' });
+        if (user.role !== 'member') return res.status(403).json({ success: false, message: 'Administrator accounts cannot be changed here.' });
+        user.status = status;
+        await user.save();
+        return res.json({ success: true, message: `Account ${status === 'active' ? 'activated' : 'deactivated'}.`, user: { id: user.id, fullName: user.fullName, email: user.email, role: user.role, status: user.status } });
+    } catch (error) {
+        console.error('Could not update member:', error);
+        return res.status(500).json({ success: false, message: 'Could not update account status.' });
+    }
+};
