@@ -2,6 +2,7 @@
 const bcrypt = require('bcryptjs');
 const { randomBytes, timingSafeEqual } = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
+const sequelize = require('../config/database');
 const { User, AccountRequest } = require('../models');
 
 function googleClient() {
@@ -62,8 +63,8 @@ exports.requestAccount = async (req, res) => {
     const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 10 || password.length > 128) {
-        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password between 10 and 128 characters.' });
+    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 10 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of 10 to 72 characters.' });
     }
     try {
         if (await User.count() >= 3) return res.status(409).json({ success: false, message: 'All three PrivateChat account slots are in use.' });
@@ -83,6 +84,38 @@ exports.requestAccount = async (req, res) => {
         }
         console.error('Could not submit account request:', error.name);
         return res.status(500).json({ success: false, message: 'Could not submit your account request.' });
+    }
+};
+
+exports.registerAccount = async (req, res) => {
+    const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!fullName || fullName.length > 100 || !/^\S+@\S+\.\S+$/.test(email) || email.length > 150 || password.length < 10 || Buffer.byteLength(password, 'utf8') > 72) {
+        return res.status(400).json({ success: false, message: 'Enter your name, a valid email, and a password of 10 to 72 characters.' });
+    }
+
+    try {
+        const passwordHash = await bcrypt.hash(password, 12);
+        const result = await sequelize.transaction(async (transaction) => {
+            const admin = await User.findOne({ where: { role: 'admin' }, transaction, lock: transaction.LOCK.UPDATE });
+            if (!admin) return { error: 'setup' };
+            const duplicate = await User.findOne({ where: sequelize.where(sequelize.fn('lower', sequelize.col('email')), email), transaction });
+            if (duplicate) return { error: 'duplicate' };
+            if (await User.count({ transaction }) >= 3) return { error: 'full' };
+            const user = await User.create({ fullName, email, passwordHash, role: 'member', status: 'active' }, { transaction });
+            await AccountRequest.destroy({ where: { email }, transaction });
+            return { user };
+        });
+
+        if (result.error === 'setup') return res.status(503).json({ success: false, message: 'PrivateChat account setup is incomplete.' });
+        if (result.error === 'duplicate') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+        if (result.error === 'full') return res.status(409).json({ success: false, message: 'PrivateChat is full. It supports three accounts.' });
+        return res.status(201).json({ success: true, message: 'Your account is ready. You can now sign in.' });
+    } catch (error) {
+        if (error.name === 'SequelizeUniqueConstraintError') return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
+        console.error('Could not register account:', error.name);
+        return res.status(500).json({ success: false, message: 'Could not create your account.' });
     }
 };
 

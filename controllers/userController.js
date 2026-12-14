@@ -1,7 +1,8 @@
 const bcrypt = require('bcryptjs');
 const { Op, Transaction } = require('sequelize');
 const sequelize = require('../config/database');
-const { User, AccountRequest } = require('../models');
+const { User, AccountRequest, Conversation, ConversationMember, Message, MessageAttachment } = require('../models');
+const { removeStoredFile } = require('../services/fileStorage');
 
 const publicUserFields = ['id', 'fullName', 'email', 'role', 'status', 'createdAt'];
 
@@ -58,6 +59,73 @@ exports.updateMemberStatus = async (req, res) => {
     } catch (error) {
         console.error('Could not update member:', error);
         return res.status(500).json({ success: false, message: 'Could not update account status.' });
+    }
+};
+
+exports.deleteMember = async (req, res) => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.id)) {
+        return res.status(400).json({ success: false, message: 'Invalid account ID.' });
+    }
+    let deletedAttachments = [];
+    try {
+        const result = await sequelize.transaction(async (transaction) => {
+            const admin = await User.findByPk(req.session.user.id, { transaction, lock: transaction.LOCK.UPDATE });
+            const member = await User.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+            if (!admin || admin.role !== 'admin') return { error: 'forbidden' };
+            if (!member) return { error: 'missing' };
+            if (member.role !== 'member') return { error: 'admin' };
+
+            const memberships = await ConversationMember.findAll({ where: { userId: member.id }, attributes: ['conversationId'], transaction });
+            const conversationIds = memberships.map((item) => item.conversationId);
+            await ConversationMember.destroy({ where: { userId: member.id }, transaction });
+
+            const orphanedConversationIds = [];
+            for (const conversationId of conversationIds) {
+                if (await ConversationMember.count({ where: { conversationId }, transaction }) < 2) {
+                    orphanedConversationIds.push(conversationId);
+                }
+            }
+
+            const affectedMessages = {
+                [Op.or]: [
+                    { senderId: member.id },
+                    { conversationId: { [Op.in]: orphanedConversationIds } }
+                ]
+            };
+            deletedAttachments = await MessageAttachment.findAll({ where: affectedMessages, transaction });
+            await MessageAttachment.destroy({ where: affectedMessages, transaction });
+            await Message.destroy({ where: affectedMessages, transaction });
+
+            if (orphanedConversationIds.length) {
+                await ConversationMember.destroy({ where: { conversationId: { [Op.in]: orphanedConversationIds } }, transaction });
+                await Conversation.destroy({ where: { id: { [Op.in]: orphanedConversationIds } }, transaction });
+            }
+
+            await Conversation.update({ createdBy: admin.id }, { where: { createdBy: member.id }, transaction });
+            await AccountRequest.destroy({ where: { email: member.email }, transaction });
+            await sequelize.query(
+                `DELETE FROM "sessions" WHERE "data"::jsonb -> 'user' ->> 'id' = :userId`,
+                { replacements: { userId: member.id }, transaction }
+            );
+            await member.destroy({ transaction });
+            return { deleted: true };
+        });
+
+        if (result.error === 'forbidden') return res.status(403).json({ success: false, message: 'Administrator access is required.' });
+        if (result.error === 'missing') return res.status(404).json({ success: false, message: 'Member account not found.' });
+        if (result.error === 'admin') return res.status(403).json({ success: false, message: 'The administrator account cannot be deleted here.' });
+
+        for (const attachment of deletedAttachments) {
+            try { await removeStoredFile(attachment); }
+            catch (error) { console.error('Could not remove deleted member attachment:', error.name); }
+        }
+
+        const io = req.app.get('io');
+        if (io) io.in(`user:${req.params.id}`).disconnectSockets(true);
+        return res.json({ success: true, message: 'Member account and their private data were deleted.' });
+    } catch (error) {
+        console.error('Could not delete member:', error.name);
+        return res.status(500).json({ success: false, message: 'Could not delete this member account.' });
     }
 };
 

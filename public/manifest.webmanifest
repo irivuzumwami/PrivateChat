@@ -1,0 +1,17 @@
+{
+  "id": "/chat",
+  "name": "PrivateChat — Private Messaging",
+  "short_name": "PrivateChat",
+  "description": "A private messaging space for three approved accounts.",
+  "start_url": "/login",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f6fb",
+  "theme_color": "#596ff2",
+  "icons": [
+    { "src": "/icons/privatechat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/privatechat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/privatechat-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

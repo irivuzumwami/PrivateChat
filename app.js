@@ -44,13 +44,9 @@ app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/conversations', require('./routes/conversationRoutes'));
 
-app.get('/', (req, res) => {
-    if (!req.session.user) return res.redirect('/login');
-    return res.redirect(req.session.user.role === 'admin' ? '/admin' : '/chat');
-});
+app.get('/', (req, res) => res.redirect('/login'));
 
 app.get('/login', (req, res) => {
-    if (req.session.user) return res.redirect(req.session.user.role === 'admin' ? '/admin' : '/chat');
     res.sendFile(path.join(__dirname, 'views', 'login.html'));
 });
 

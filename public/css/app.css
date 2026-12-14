@@ -171,6 +171,8 @@ a { color: var(--blue); }
   .topbar .brand-mark { width: 33px; height: 33px; }
   .topbar-right { gap: 9px; }
   .admin-label { font-size: 0; }
+  .topbar-right #install-help { display: none !important; }
+  .chat-page .topbar-right #connection-label { display: none; }
   .online-dot { margin-right: 0; }
   .chat-shell { position: relative; display: block; height: calc(100vh - 62px); border: 0; }
   .conversation-panel { height: 100%; border: 0; }

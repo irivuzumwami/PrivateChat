@@ -17,6 +17,8 @@ function attachChatSocket(io, sessionMiddleware) {
     });
 
     io.on('connection', (socket) => {
+        socket.join(`user:${socket.data.user.id}`);
+
         socket.on('conversation:join', async (conversationId, callback = () => {}) => {
             try {
                 const member = await ConversationMember.findOne({ where: { conversationId, userId: socket.data.user.id } });

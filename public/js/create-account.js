@@ -6,14 +6,14 @@ form.addEventListener('submit', async (event) => {
     const button = form.querySelector('button[type="submit"]');
     button.disabled = true;
     try {
-        const response = await fetch('/api/auth/account-requests', {
+        const response = await fetch('/api/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ fullName: form.fullName.value.trim(), email: form.email.value.trim(), password: form.password.value })
         });
         const data = await response.json();
         notice.className = `alert alert-${response.ok ? 'success' : 'danger'}`;
-        notice.textContent = data.message || 'Could not submit account request.';
+        notice.textContent = data.message || 'Could not create your account.';
         if (response.ok) form.reset();
     } catch {
         notice.className = 'alert alert-danger';
