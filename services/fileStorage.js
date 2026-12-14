@@ -11,8 +11,8 @@ async function storeFile(buffer, extension, mimeType) {
     const randomName = `${randomUUID()}${extension}`;
 
     if (useVercelBlob) {
-        if (!process.env.BLOB_STORE_ID && !process.env.BLOB_READ_WRITE_TOKEN) {
-            throw new Error('Private file storage is not configured. Connect a private Vercel Blob store to this project.');
+        if (!process.env.BLOB_READ_WRITE_TOKEN) {
+            throw new Error('File uploads are not configured. Set BLOB_READ_WRITE_TOKEN in the deployment environment.');
         }
         const { put } = await import('@vercel/blob');
         const blob = await put(`privatechat/${randomName}`, buffer, {

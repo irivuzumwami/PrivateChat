@@ -8,6 +8,16 @@ async function isMember(conversationId, userId) {
     return Boolean(await ConversationMember.findOne({ where: { conversationId, userId } }));
 }
 
+async function notifyConversationMembers(io, conversationId, outgoing) {
+    if (!io) return;
+    try {
+        const members = await ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] });
+        for (const member of members) io.to(`user:${member.userId}`).emit('message:new', outgoing);
+    } catch (error) {
+        console.error('Could not notify conversation members:', error.name);
+    }
+}
+
 exports.listConversations = async (req, res) => {
     try {
         const memberships = await ConversationMember.findAll({ where: { userId: req.session.user.id }, attributes: ['conversationId'] });
@@ -74,6 +84,44 @@ exports.createConversation = async (req, res) => {
     } catch (error) {
         console.error('Could not create conversation:', error);
         res.status(500).json({ success: false, message: 'Could not create conversation.' });
+    }
+};
+
+exports.sendMessage = async (req, res) => {
+    const conversationId = req.params.id;
+    const senderId = req.session.user.id;
+    const content = typeof req.body.content === 'string' ? req.body.content.trim() : '';
+    const messageId = typeof req.body.messageId === 'string' ? req.body.messageId : '';
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(messageId)) {
+        return res.status(400).json({ success: false, message: 'Invalid message request. Please send it again.' });
+    }
+    if (!content || content.length > 4000) {
+        return res.status(400).json({ success: false, message: 'Messages must contain 1 to 4000 characters.' });
+    }
+    try {
+        if (!await isMember(conversationId, senderId)) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
+        const user = await User.findOne({ where: { id: senderId, status: 'active' }, attributes: ['id', 'fullName'] });
+        if (!user) return res.status(403).json({ success: false, message: 'This account is not active.' });
+
+        let message = await Message.findByPk(messageId);
+        if (message && (message.senderId !== senderId || message.conversationId !== conversationId || message.content !== content)) {
+            return res.status(409).json({ success: false, message: 'This message request cannot be reused.' });
+        }
+        if (!message) {
+            try {
+                message = await Message.create({ id: messageId, conversationId, senderId, content, messageType: 'text' });
+            } catch (error) {
+                if (error.name !== 'SequelizeUniqueConstraintError') throw error;
+                message = await Message.findByPk(messageId);
+                if (!message || message.senderId !== senderId || message.conversationId !== conversationId) throw error;
+            }
+        }
+        const outgoing = { id: message.id, conversationId, senderId, senderName: user.fullName, content: message.content, createdAt: message.createdAt };
+        await notifyConversationMembers(req.app.get('io'), conversationId, outgoing);
+        return res.status(200).json({ success: true, message: outgoing });
+    } catch (error) {
+        console.error('Could not save message:', error.name);
+        return res.status(500).json({ success: false, message: 'Message could not be saved. Check your connection and retry.' });
     }
 };
 
@@ -152,17 +200,7 @@ exports.uploadFile = async (req, res) => {
             createdAt: created.message.createdAt,
             attachment: serializeAttachment(created.attachment)
         };
-        const io = req.app.get('io');
-        if (io) {
-            try {
-                const conversationMembers = await ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] });
-                for (const conversationMember of conversationMembers) {
-                    io.to(`user:${conversationMember.userId}`).emit('message:new', outgoing);
-                }
-            } catch (notificationError) {
-                console.error('Could not notify conversation members about uploaded file:', notificationError);
-            }
-        }
+        await notifyConversationMembers(req.app.get('io'), conversationId, outgoing);
         return res.status(201).json({ success: true, message: outgoing });
     } catch (error) {
         if (stored) {
@@ -170,6 +208,7 @@ exports.uploadFile = async (req, res) => {
             catch (cleanupError) { console.error('Could not remove unlinked upload:', cleanupError.message); }
         }
         if (error.message === 'This account is not active.') return res.status(403).json({ success: false, message: error.message });
+        if (error.message === 'File uploads are not configured. Set BLOB_READ_WRITE_TOKEN in the deployment environment.') return res.status(503).json({ success: false, message: 'File sharing is not configured on the server. The administrator must add BLOB_READ_WRITE_TOKEN in the deployment settings.' });
         if (['The filename is empty or too long.', 'This file type is not supported.', 'The file type does not match its filename.', 'The file contents do not match a supported file type.', 'The file caption is too long.'].includes(error.message)) {
             return res.status(400).json({ success: false, message: error.message });
         }

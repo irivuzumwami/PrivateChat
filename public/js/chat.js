@@ -16,6 +16,10 @@ let readStateKey = null;
 let readState = {};
 let selectedFile = null;
 let selectedPreviewUrl = null;
+let notificationPollTimer = null;
+let notificationPollRunning = false;
+let pendingMessageId = null;
+let pendingMessageText = null;
 const MAX_UPLOAD_SIZE = 1_048_576;
 
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
@@ -256,8 +260,46 @@ function showBrowserNotification(body, conversationId = null) {
     const notice = new Notification('PrivateChat', { body, icon: '/images/privatechat.svg', tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-presence' });
     if (conversationId) notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(conversationId)}`; notice.close(); };
 }
+async function refreshUnreadNotifications(showPopups = true) {
+    if (notificationPollRunning || !conversations.length) return;
+    notificationPollRunning = true;
+    try {
+        for (const conversation of conversations) {
+            const url = new URL(`/api/conversations/${encodeURIComponent(conversation.id)}/unread-count`, location.origin);
+            if (readState[conversation.id]) url.searchParams.set('after', readState[conversation.id]);
+            const result = await api(url);
+            const previous = unreadCounts[conversation.id] || 0;
+            unreadCounts[conversation.id] = result.count;
+            if (result.count > previous) {
+                if (conversation.id === activeConversation?.id && !document.hidden) {
+                    await loadHistory(conversation.id);
+                    await markConversationRead(conversation.id);
+                } else if (showPopups) {
+                    showPrivateChatToast('You have a new message.', conversation.id);
+                    if (document.hidden) showBrowserNotification('You have a new message.', conversation.id);
+                }
+            }
+        }
+        updateNotificationUI();
+    } catch (error) {
+        if (error.message !== 'Your session has expired.') console.warn('Could not refresh unread messages:', error.message);
+    } finally {
+        notificationPollRunning = false;
+    }
+}
+function startUnreadPolling() {
+    if (notificationPollTimer) return;
+    refreshUnreadNotifications(true);
+    notificationPollTimer = window.setInterval(() => refreshUnreadNotifications(true), 6000);
+}
+function stopUnreadPolling() {
+    if (notificationPollTimer) window.clearInterval(notificationPollTimer);
+    notificationPollTimer = null;
+}
 socket.on('connect', async () => {
     setConnection(true);
+    stopUnreadPolling();
+    refreshUnreadNotifications(true);
     showPrivateChatToast(socketConnectedBefore ? 'Connection restored.' : 'You are online.');
     socketConnectedBefore = true;
     if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve) => socket.emit('conversation:join', current.id, resolve)); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } } catch {} }
@@ -266,14 +308,15 @@ socket.on('member:online', () => {
     showPrivateChatToast('A member is online.');
     if (document.hidden) showBrowserNotification('A member is online.');
 });
-socket.on('disconnect', () => setConnection(false));
-socket.on('connect_error', (error) => { setConnection(false); console.warn('Live chat connection failed; HTTP history and file uploads remain available.', error.message); });
+socket.on('disconnect', () => { setConnection(false); startUnreadPolling(); });
+socket.on('connect_error', (error) => { setConnection(false); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
 socket.on('message:new', (message) => {
     const conversation = conversations.find((item) => item.id === message.conversationId);
     if (conversation) conversation.latestMessage = message;
     const fromOtherMember = message.senderId !== window.privateChatUserId;
     const viewingConversation = message.conversationId === activeConversation?.id && !document.hidden;
     if (message.conversationId === activeConversation?.id) { appendMessage(message); messagesEl.scrollTop = messagesEl.scrollHeight; }
+    if (viewingConversation && fromOtherMember) markConversationRead(message.conversationId).catch(() => {});
     if (fromOtherMember && conversation) {
         showPrivateChatToast('You have a new message.', message.conversationId);
         if (document.hidden) showBrowserNotification('You have a new message.', message.conversationId);
@@ -284,17 +327,35 @@ socket.on('message:new', (message) => {
     conversations.sort((a, b) => new Date(b.latestMessage?.createdAt || 0) - new Date(a.latestMessage?.createdAt || 0));
     updateNotificationUI();
 });
-document.querySelector('#message-form').addEventListener('submit', (event) => {
+document.querySelector('#message-form').addEventListener('submit', async (event) => {
     event.preventDefault(); const input = document.querySelector('#message-input'); const content = input.value.trim(); const button = document.querySelector('#send-message');
     if (selectedFile) { uploadSelectedFile(button, input); return; }
     if (!content || !activeConversation) return;
+    if (pendingMessageText !== content) {
+        pendingMessageId = crypto.randomUUID();
+        pendingMessageText = content;
+    }
     button.disabled = true;
-    socket.timeout(8000).emit('message:send', { conversationId: activeConversation.id, content }, (error, result) => {
-        button.disabled = false;
-        if (error) { const el = document.querySelector('#send-error'); el.textContent = 'Message could not be sent. Check your connection and retry.'; el.classList.remove('d-none'); return; }
-        if (!result?.success) { const el = document.querySelector('#send-error'); el.textContent = result?.message || 'Message could not be sent.'; el.classList.remove('d-none'); return; }
-        input.value = ''; document.querySelector('#send-error').classList.add('d-none');
-    });
+    const conversationId = activeConversation.id;
+    try {
+        const result = await api(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messageId: pendingMessageId, content })
+        });
+        const conversation = conversations.find((item) => String(item.id) === String(conversationId));
+        if (conversation) conversation.latestMessage = result.message;
+        appendMessage(result.message);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        input.value = '';
+        pendingMessageId = null; pendingMessageText = null;
+        document.querySelector('#send-error').classList.add('d-none');
+        updateNotificationUI();
+    } catch (error) {
+        const el = document.querySelector('#send-error');
+        el.textContent = `${error.message} Your text is still here; tap Send to retry.`;
+        el.classList.remove('d-none');
+    } finally { button.disabled = false; }
 });
 
 document.querySelector('#attach-file').addEventListener('click', () => document.querySelector('#file-input').click());
@@ -347,11 +408,15 @@ document.querySelector('#enable-browser-notifications').addEventListener('click'
     const permission = await Notification.requestPermission();
     note.textContent = permission === 'granted' ? 'Desktop notifications are enabled.' : 'Desktop notifications were not enabled.';
 });
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !socket.connected) refreshUnreadNotifications(true);
+});
 api('/api/auth/me').then(async ({ user }) => {
     window.privateChatUserId = user.id;
     readStateKey = `privatechat.read.${user.id}`;
     try { readState = JSON.parse(localStorage.getItem(readStateKey) || '{}'); } catch { readState = {}; }
     await loadConversations();
+    if (!socket.connected) startUnreadPolling();
     const requestedConversation = new URLSearchParams(location.search).get('conversation');
     const selected = conversations.find((item) => item.id === requestedConversation);
     if (selected) openConversation(selected);

@@ -1,4 +1,4 @@
-const { User, ConversationMember, Message } = require('../models');
+const { User, ConversationMember } = require('../models');
 
 function attachChatSocket(io, sessionMiddleware) {
     io.engine.use((request, response, next) => sessionMiddleware(request, response, next));
@@ -45,30 +45,6 @@ function attachChatSocket(io, sessionMiddleware) {
             }
         });
 
-        socket.on('message:send', async (payload = {}, callback = () => {}) => {
-            try {
-                const { conversationId } = payload;
-                const content = typeof payload.content === 'string' ? payload.content.trim() : '';
-                if (!conversationId || !content || content.length > 4000) return callback({ success: false, message: 'Messages must contain 1 to 4000 characters.' });
-                const [member, user] = await Promise.all([
-                    ConversationMember.findOne({ where: { conversationId, userId: socket.data.user.id } }),
-                    User.findByPk(socket.data.user.id, { attributes: ['id', 'fullName', 'status'] })
-                ]);
-                if (!member || !user || user.status !== 'active') return callback({ success: false, message: 'You cannot send messages to this conversation.' });
-                const [message, conversationMembers] = await Promise.all([
-                    Message.create({ conversationId, senderId: user.id, content, messageType: 'text' }),
-                    ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] })
-                ]);
-                const outgoing = { id: message.id, conversationId, senderId: user.id, senderName: user.fullName, content: message.content, createdAt: message.createdAt };
-                for (const conversationMember of conversationMembers) {
-                    io.to(`user:${conversationMember.userId}`).emit('message:new', outgoing);
-                }
-                callback({ success: true, message: outgoing });
-            } catch (error) {
-                console.error('Could not send socket message:', error);
-                callback({ success: false, message: 'Message could not be sent. Please try again.' });
-            }
-        });
     });
 }
 
