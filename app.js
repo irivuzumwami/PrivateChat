@@ -9,7 +9,6 @@ const { Server } = require('socket.io');
 const { sessionMiddleware } = require('./config/session');
 const initializeDatabase = require('./config/initializeDatabase');
 const attachChatSocket = require('./sockets/chatSocket');
-const configureSocketAdapter = require('./services/socketAdapter');
 
 const app = express();
 const onVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
