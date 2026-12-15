@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v11';
+const CACHE_NAME = 'privatechat-static-v13';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',
@@ -51,6 +51,21 @@ self.addEventListener('notificationclick', (event) => {
             }
         }
         return self.clients.openWindow(target);
+    })());
+});
+
+self.addEventListener('push', (event) => {
+    event.waitUntil((async () => {
+        let payload = {};
+        try { payload = event.data?.json() || {}; } catch {}
+        const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : null;
+        await self.registration.showNotification(payload.title || 'PrivateChat', {
+            body: payload.body || 'You have a new message.',
+            icon: '/images/privatechat.svg',
+            badge: '/icons/privatechat-192.png',
+            tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-message',
+            data: { conversationId }
+        });
     })());
 });
 

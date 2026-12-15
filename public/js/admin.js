@@ -3,7 +3,7 @@ const requestList = document.querySelector('#request-list');
 const count = document.querySelector('#account-count');
 const notice = document.querySelector('#notice');
 function showNotice(message, type = 'danger') { notice.className = `alert alert-${type}`; notice.textContent = message; }
-async function request(url, options) { const response = await fetch(url, options); const data = await response.json(); if (response.status === 401) { location.replace('/login'); throw new Error('Your session expired. Please sign in again.'); } if (!response.ok) throw new Error(data.message || 'Request failed.'); return data; }
+async function request(url, options) { const response = await fetch(url, { cache: 'no-store', ...options }); const data = await response.json(); if (response.status === 401) { location.replace('/login'); throw new Error('Your session expired. Please sign in again.'); } if (!response.ok) throw new Error(data.message || 'Request failed.'); return data; }
 function render(users) {
     count.textContent = users.length;
     if (!users.length) { list.innerHTML = '<tr><td colspan="4" class="text-center py-4 muted">No accounts found.</td></tr>'; return; }

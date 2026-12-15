@@ -14,7 +14,9 @@ async function retryConnection() {
     try {
         const response = await fetch('/login', { cache: 'no-store', headers: { Accept: 'text/html' } });
         if (response.ok || response.redirected) {
-            location.reload();
+            // This screen is /offline.html. Reloading it only reloads this cached
+            // screen again; leave it and navigate to the page we just confirmed.
+            location.replace('/login');
             return;
         }
         retryStatus.textContent = response.status === 503

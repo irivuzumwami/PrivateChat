@@ -19,6 +19,7 @@ async function configureSocketAdapter(io) {
     try {
         await Promise.all([publisher.connect(), subscriber.connect()]);
         io.adapter(createAdapter(publisher, subscriber));
+        console.info('Socket.IO Redis adapter ready; shared realtime is enabled.');
         return { ready: true, shared: true };
     } catch (error) {
         console.error('Socket.IO Redis adapter setup failed:', error.name);

@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ path: process.env.ENV_FILE || '.env' });
 require('../models');
 const sequelize = require('../config/database');
 const { sessionStore } = require('../config/session');

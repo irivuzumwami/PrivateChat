@@ -16,3 +16,4 @@ logs/
 private_uploads/
 .vercel
 .env*
+!.env.example

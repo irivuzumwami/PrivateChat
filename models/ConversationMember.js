@@ -19,6 +19,10 @@ const ConversationMember = sequelize.define('ConversationMember', {
     joinedAt: {
         type: DataTypes.DATE,
         defaultValue: DataTypes.NOW
+    },
+    lastReadAt: {
+        type: DataTypes.DATE,
+        allowNull: true
     }
 }, {
     tableName: 'conversation_members',

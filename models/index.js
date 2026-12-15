@@ -6,6 +6,7 @@ const ConversationMember = require('./ConversationMember');
 const Message = require('./Message');
 const MessageAttachment = require('./MessageAttachment');
 const AccountRequest = require('./AccountRequest');
+const PushSubscription = require('./PushSubscription');
 
 // User relationships
 User.hasMany(Conversation, {
@@ -73,11 +74,15 @@ MessageAttachment.belongsTo(Conversation, { foreignKey: 'conversationId' });
 User.hasMany(MessageAttachment, { foreignKey: 'senderId' });
 MessageAttachment.belongsTo(User, { foreignKey: 'senderId', as: 'sender' });
 
+User.hasMany(PushSubscription, { foreignKey: 'userId', onDelete: 'CASCADE' });
+PushSubscription.belongsTo(User, { foreignKey: 'userId' });
+
 module.exports = {
     User,
     Conversation,
     ConversationMember,
     Message,
     MessageAttachment,
-    AccountRequest
+    AccountRequest,
+    PushSubscription
 };

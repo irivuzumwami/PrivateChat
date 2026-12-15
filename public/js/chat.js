@@ -12,8 +12,7 @@ let conversations = [];
 let activeConversation = null;
 let loadedMessageIds = new Set();
 let unreadCounts = {};
-let readStateKey = null;
-let readState = {};
+let unreadPreviews = {};
 let selectedFile = null;
 let selectedPreviewUrl = null;
 let notificationPollTimer = null;
@@ -23,12 +22,16 @@ let pendingMessageText = null;
 const MAX_UPLOAD_SIZE = 1_048_576;
 
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]); }
-function setConnection(connected) {
-    document.querySelector('#connection-label').textContent = connected ? 'Connected' : 'Reconnecting…';
+function setConnection(connected, fallbackLabel = 'Reconnecting…') {
+    document.querySelector('#connection-label').textContent = connected ? 'Connected' : fallbackLabel;
     document.querySelector('#connection-dot').classList.toggle('offline', !connected);
 }
-async function api(url, options) {
-    const response = await fetch(url, options);
+async function api(url, options, retry304 = true) {
+    const response = await fetch(url, { cache: 'no-store', ...options });
+    if (response.status === 304) {
+        if (retry304) return api(url, { ...options, cache: 'reload' }, false);
+        throw new Error('The server returned an empty cached response. Please retry.');
+    }
     const data = await response.json();
     if (response.status === 401) { location.replace('/login'); throw new Error('Your session has expired.'); }
     if (!response.ok) throw new Error(data.message || 'Request failed.');
@@ -43,10 +46,11 @@ async function loadConversations() {
     try {
         const data = await api('/api/conversations'); conversations = data.conversations;
         await Promise.all(conversations.map(async (conversation) => {
-            const after = readState[conversation.id];
             const url = new URL(`/api/conversations/${encodeURIComponent(conversation.id)}/unread-count`, location.origin);
-            if (after) url.searchParams.set('after', after);
-            const result = await api(url); unreadCounts[conversation.id] = result.count;
+            const result = await api(url);
+            unreadCounts[conversation.id] = result.count;
+            if (result.latest) unreadPreviews[conversation.id] = result.latest;
+            else delete unreadPreviews[conversation.id];
         }));
         updateNotificationUI();
     }
@@ -62,15 +66,17 @@ function updateNotificationUI() {
     if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
     if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
     const items = conversations.filter((conversation) => unreadCounts[conversation.id]);
-    document.querySelector('#notification-items').innerHTML = items.length ? items.map((conversation) => `<button class="notification-item" data-notification-id="${escapeHtml(conversation.id)}"><span class="notification-dot"></span><span><strong>PrivateChat</strong><small>New message</small></span><b>${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</b></button>`).join('') : '<p class="notification-empty">You are all caught up.</p>';
+    document.querySelector('#notification-items').innerHTML = items.length ? items.map((conversation) => {
+        const latest = unreadPreviews[conversation.id];
+        return `<button class="notification-item" data-notification-id="${escapeHtml(conversation.id)}"><span class="notification-dot"></span><span><strong>${escapeHtml(latest?.senderName || 'PrivateChat')}</strong><small>${escapeHtml(latest?.preview || 'New message')}</small></span><b>${unreadCounts[conversation.id] > 99 ? '99+' : unreadCounts[conversation.id]}</b></button>`;
+    }).join('') : '<p class="notification-empty">You are all caught up.</p>';
     document.querySelector('#mark-all-read').disabled = items.length === 0;
     renderConversations();
 }
 async function markConversationRead(conversationId) {
     const result = await api(`/api/conversations/${encodeURIComponent(conversationId)}/read`, { method: 'POST' });
-    readState[conversationId] = result.readAt;
-    localStorage.setItem(readStateKey, JSON.stringify(readState));
     unreadCounts[conversationId] = 0;
+    delete unreadPreviews[conversationId];
     updateNotificationUI();
 }
 function appendMessage(message) {
@@ -275,17 +281,21 @@ async function refreshUnreadNotifications(showPopups = true) {
     try {
         for (const conversation of conversations) {
             const url = new URL(`/api/conversations/${encodeURIComponent(conversation.id)}/unread-count`, location.origin);
-            if (readState[conversation.id]) url.searchParams.set('after', readState[conversation.id]);
             const result = await api(url);
             const previous = unreadCounts[conversation.id] || 0;
             unreadCounts[conversation.id] = result.count;
+            if (result.latest) unreadPreviews[conversation.id] = result.latest;
+            else delete unreadPreviews[conversation.id];
             if (result.count > previous) {
                 if (conversation.id === activeConversation?.id && !document.hidden) {
                     await loadHistory(conversation.id);
                     await markConversationRead(conversation.id);
                 } else if (showPopups) {
-                    showPrivateChatToast('You have a new message.', conversation.id);
-                    if (document.hidden) showBrowserNotification('You have a new message.', conversation.id);
+                    const latest = result.latest;
+                    if (latest) unreadPreviews[conversation.id] = latest;
+                    const notice = latest ? `${latest.senderName}: ${latest.preview}` : 'You have a new message.';
+                    showPrivateChatToast(notice, conversation.id);
+                    if (document.hidden) showBrowserNotification(notice, conversation.id);
                 }
             }
         }
@@ -318,7 +328,7 @@ socket.on('member:online', () => {
     if (document.hidden) showBrowserNotification('A member is online.');
 });
 socket.on('disconnect', () => { setConnection(false); startUnreadPolling(); });
-socket.on('connect_error', (error) => { setConnection(false); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
+socket.on('connect_error', (error) => { setConnection(false, 'Syncing messages'); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
 socket.on('message:new', (message) => {
     const conversation = conversations.find((item) => item.id === message.conversationId);
     if (conversation) conversation.latestMessage = message;
@@ -327,8 +337,11 @@ socket.on('message:new', (message) => {
     if (message.conversationId === activeConversation?.id) { appendMessage(message); messagesEl.scrollTop = messagesEl.scrollHeight; }
     if (viewingConversation && fromOtherMember) markConversationRead(message.conversationId).catch(() => {});
     if (fromOtherMember && conversation) {
-        showPrivateChatToast('You have a new message.', message.conversationId);
-        if (document.hidden) showBrowserNotification('You have a new message.', message.conversationId);
+        const preview = message.content?.trim() || (message.attachment ? 'Sent an attachment' : 'New message');
+        const notice = `${message.senderName}: ${preview}`;
+        unreadPreviews[message.conversationId] = { senderName: message.senderName, preview, createdAt: message.createdAt };
+        showPrivateChatToast(notice, message.conversationId);
+        if (document.hidden) showBrowserNotification(notice, message.conversationId);
     }
     if (!viewingConversation && fromOtherMember && conversation) {
         unreadCounts[message.conversationId] = (unreadCounts[message.conversationId] || 0) + 1;
@@ -393,37 +406,72 @@ document.querySelector('#new-chat-form').addEventListener('submit', async (event
     if (!choice) { error.textContent = 'Choose a member or the group.'; error.classList.remove('d-none'); return; }
     try {
         const type = choice.value === 'group' ? 'group' : 'private';
-        await api('/api/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, memberIds: type === 'group' ? [] : [choice.value] }) });
+        const { conversation: created } = await api('/api/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, memberIds: type === 'group' ? [] : [choice.value] }) });
         bootstrap.Modal.getInstance(document.querySelector('#new-chat-modal')).hide(); await loadConversations();
-        const conversation = conversations.find((item) => type === 'group' ? item.type === 'group' : item.type === 'private' && item.name === choice.nextElementSibling.querySelector('strong').textContent);
+        const conversation = conversations.find((item) => String(item.id) === String(created.id));
         if (conversation) openConversation(conversation);
     } catch (err) {
-        if (err.message.includes('already exists')) { bootstrap.Modal.getInstance(document.querySelector('#new-chat-modal')).hide(); await loadConversations(); }
-        else { error.textContent = err.message; error.classList.remove('d-none'); }
+        error.textContent = err.message; error.classList.remove('d-none');
     }
 });
 document.querySelector('#back-to-list').addEventListener('click', () => document.querySelector('.chat-shell').classList.remove('mobile-chat-open'));
-document.querySelector('#logout').addEventListener('click', async () => { try { await fetch('/api/auth/logout', { method: 'POST' }); } finally { socket.disconnect(); location.replace('/login'); } });
+async function removePushSubscription() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager?.getSubscription();
+        if (subscription) {
+            await fetch('/api/push/subscriptions', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ endpoint: subscription.endpoint })
+            });
+            await subscription.unsubscribe();
+        }
+    } catch {}
+}
+
+document.querySelector('#logout').addEventListener('click', async () => { try { await removePushSubscription(); await fetch('/api/auth/logout', { method: 'POST' }); } finally { socket.disconnect(); location.replace('/login'); } });
 const bell = document.querySelector('#notification-bell');
 bell.addEventListener('click', () => { const menu = document.querySelector('#notification-menu'); const opening = menu.classList.contains('d-none'); menu.classList.toggle('d-none', !opening); bell.setAttribute('aria-expanded', String(opening)); });
 document.addEventListener('click', (event) => { if (!event.target.closest('.notification-wrap')) { document.querySelector('#notification-menu').classList.add('d-none'); bell.setAttribute('aria-expanded', 'false'); } });
 document.querySelector('#notification-items').addEventListener('click', (event) => { const button = event.target.closest('[data-notification-id]'); const conversation = conversations.find((item) => item.id === button?.dataset.notificationId); if (conversation) { document.querySelector('#notification-menu').classList.add('d-none'); openConversation(conversation); } });
 document.querySelector('#mark-all-read').addEventListener('click', async () => { try { await Promise.all(conversations.filter((item) => unreadCounts[item.id]).map((item) => markConversationRead(item.id))); } catch (error) { const el = document.querySelector('#send-error'); el.textContent = error.message; el.classList.remove('d-none'); } });
+function applicationServerKeyToBytes(value) {
+    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const raw = window.atob(base64);
+    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
 document.querySelector('#enable-browser-notifications').addEventListener('click', async () => {
     const note = document.querySelector('#notification-permission-note');
     if (!('Notification' in window)) { note.textContent = 'Desktop notifications are not supported by this browser.'; return; }
-    if (Notification.permission === 'granted') { note.textContent = 'Desktop notifications are enabled.'; return; }
     if (Notification.permission === 'denied') { note.textContent = 'Notifications are blocked in browser settings.'; return; }
-    const permission = await Notification.requestPermission();
-    note.textContent = permission === 'granted' ? 'Desktop notifications are enabled.' : 'Desktop notifications were not enabled.';
+    try {
+        const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if (permission !== 'granted') { note.textContent = 'Browser notifications were not enabled.'; return; }
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) { note.textContent = 'This browser supports alerts only while PrivateChat is open.'; return; }
+        const { publicKey } = await api('/api/push/public-key');
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: applicationServerKeyToBytes(publicKey)
+        });
+        await api('/api/push/subscriptions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(subscription.toJSON())
+        });
+        note.textContent = 'Browser and background notifications are enabled.';
+    } catch (error) {
+        note.textContent = error.message || 'Could not enable notifications on this device.';
+    }
 });
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !socket.connected) refreshUnreadNotifications(true);
 });
 api('/api/auth/me').then(async ({ user }) => {
     window.privateChatUserId = user.id;
-    readStateKey = `privatechat.read.${user.id}`;
-    try { readState = JSON.parse(localStorage.getItem(readStateKey) || '{}'); } catch { readState = {}; }
     await loadConversations();
     if (!socket.connected) startUnreadPolling();
     const requestedConversation = new URLSearchParams(location.search).get('conversation');

@@ -39,6 +39,7 @@ app.use(async (req, res, next) => {
         next();
     } catch (error) {
         console.error('Database initialization failed:', error.name, error.original?.code || 'database error');
+        res.set('Cache-Control', 'private, no-store, max-age=0');
         res.status(503).send('PrivateChat is temporarily unavailable. Please try again shortly.');
     }
 });
@@ -47,9 +48,23 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(sessionMiddleware);
 
+// Authenticated and session-dependent HTML must always be fetched from the app.
+app.use((req, res, next) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    next();
+});
+
+// Authenticated API responses contain private conversation data. Prevent browsers
+// and the Vercel edge from revalidating them into empty 304 responses.
+app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    next();
+});
+
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/conversations', require('./routes/conversationRoutes'));
+app.use('/api/push', require('./routes/pushRoutes'));
 
 app.get('/', (req, res) => res.redirect('/login'));
 

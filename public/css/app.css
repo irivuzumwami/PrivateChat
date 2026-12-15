@@ -231,4 +231,13 @@ a { color: var(--blue); }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
 
+@media (max-width: 700px) {
+  .login-page { padding: calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .topbar-right > .btn, .message-header .btn, .message-composer .btn { min-height: 44px; }
+  .conversation-title .btn { width: 44px; height: 44px; }
+  .conversation-item { min-height: 56px; }
+  .attachment-button { width: 44px; min-width: 44px; }
+  .message-composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+
 .people-option-disabled{cursor:not-allowed;opacity:.62}.people-option-disabled input{cursor:not-allowed}.password-dialog{width:calc(100% - 28px);max-width:440px;padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-card);color:var(--ink)}.password-dialog::backdrop{background:rgb(18 27 43 / 48%)}.password-dialog form{padding:25px}.password-dialog h2{margin:0 0 8px;font:700 20px var(--font-display)}.password-dialog p{font-size:13px}.password-dialog .form-control{margin-bottom:0}

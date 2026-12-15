@@ -3,16 +3,28 @@ const { User, Conversation, ConversationMember, Message, MessageAttachment } = r
 const sequelize = require('../config/database');
 const { validateUploadedFile, MAX_FILE_SIZE } = require('../services/fileValidation');
 const { storeFile, readStoredFile, removeStoredFile } = require('../services/fileStorage');
+const { sendPushToUsers } = require('../services/pushNotifications');
 
 async function isMember(conversationId, userId) {
     return Boolean(await ConversationMember.findOne({ where: { conversationId, userId } }));
 }
 
 async function notifyConversationMembers(io, conversationId, outgoing) {
-    if (!io) return;
     try {
-        const members = await ConversationMember.findAll({ where: { conversationId }, attributes: ['userId'] });
-        for (const member of members) io.to(`user:${member.userId}`).emit('message:new', outgoing);
+        const members = await ConversationMember.findAll({
+            where: { conversationId },
+            attributes: ['userId'],
+            include: [{ model: User, attributes: ['id'], where: { status: 'active' }, required: true }]
+        });
+        if (io) for (const member of members) io.to(`user:${member.userId}`).emit('message:new', outgoing);
+        const recipients = members.map((member) => member.userId).filter((userId) => String(userId) !== String(outgoing.senderId));
+        const preview = outgoing.content?.trim() || (outgoing.attachment ? 'Sent an attachment' : 'New message');
+        await sendPushToUsers(recipients, {
+            title: outgoing.senderName || 'PrivateChat',
+            body: preview.slice(0, 160),
+            conversationId,
+            messageId: outgoing.id
+        });
     } catch (error) {
         console.error('Could not notify conversation members:', error.name);
     }
@@ -30,7 +42,7 @@ exports.listConversations = async (req, res) => {
             ]);
             let name = conversation.name;
             if (conversation.type === 'private') {
-                const other = memberships.find((membership) => membership.userId !== req.session.user.id);
+                const other = memberships.find((membership) => String(membership.userId) !== String(req.session.user.id));
                 name = other?.User?.fullName || 'Private conversation';
             }
             return { id: conversation.id, name: name || 'Group conversation', type: conversation.type, latestMessage: latest ? { content: latest.content, senderId: latest.senderId, senderName: latest.sender?.fullName || 'Member', createdAt: latest.createdAt, attachment: latest.attachment ? { originalFilename: latest.attachment.originalFilename } : null } : null };
@@ -55,8 +67,8 @@ exports.listPeople = async (req, res) => {
 
 exports.createConversation = async (req, res) => {
     const type = req.body.type;
-    let requested = Array.isArray(req.body.memberIds) ? [...new Set(req.body.memberIds)] : [];
-    const userId = req.session.user.id;
+    let requested = Array.isArray(req.body.memberIds) ? [...new Set(req.body.memberIds.filter((id) => typeof id === 'string').map((id) => id.trim()))] : [];
+    const userId = String(req.session.user.id);
     if (!['private', 'group'].includes(type)) return res.status(400).json({ success: false, message: 'Choose a private or group conversation.' });
     if (type === 'group') {
         const activeUsers = await User.findAll({ where: { status: 'active' }, attributes: ['id'] });
@@ -70,17 +82,26 @@ exports.createConversation = async (req, res) => {
             const activeCount = await User.count({ where: { status: 'active' } });
             if (requested.length < 2 || requested.length > 3 || requested.length !== activeCount) return res.status(400).json({ success: false, message: 'A group needs at least two active accounts and can include up to three.' });
             const existingGroup = await Conversation.findOne({ where: { type: 'group' } });
-            if (existingGroup) return res.status(409).json({ success: false, message: 'The group conversation already exists.' });
+            if (existingGroup) {
+                await ConversationMember.bulkCreate(requested.map((memberId) => ({ conversationId: existingGroup.id, userId: memberId })), { ignoreDuplicates: true });
+                return res.json({ success: true, conversation: { id: existingGroup.id, name: existingGroup.name, type: existingGroup.type } });
+            }
         } else {
             const existing = await Conversation.findAll({ where: { type: 'private' }, include: [{ model: ConversationMember, required: true, where: { userId: { [Op.in]: requested } } }] });
             for (const conversation of existing) {
                 const memberIds = (await ConversationMember.findAll({ where: { conversationId: conversation.id }, attributes: ['userId'] })).map((row) => row.userId);
-                if (memberIds.length === 2 && requested.every((id) => memberIds.includes(id))) return res.status(409).json({ success: false, message: 'A private conversation already exists for these members.' });
+                const memberSet = new Set(memberIds.map(String));
+                if (memberSet.size === 2 && requested.every((id) => memberSet.has(String(id)))) {
+                    return res.json({ success: true, conversation: { id: conversation.id, name: conversation.name, type: conversation.type } });
+                }
             }
         }
-        const conversation = await Conversation.create({ type, name: type === 'group' ? 'PrivateChat group' : null, createdBy: userId });
-        await ConversationMember.bulkCreate(requested.map((memberId) => ({ conversationId: conversation.id, userId: memberId })));
-        res.status(201).json({ success: true, conversation: { id: conversation.id, name: conversation.name, type: conversation.type } });
+        const conversation = await sequelize.transaction(async (transaction) => {
+            const created = await Conversation.create({ type, name: type === 'group' ? 'PrivateChat group' : null, createdBy: userId }, { transaction });
+            await ConversationMember.bulkCreate(requested.map((memberId) => ({ conversationId: created.id, userId: memberId })), { transaction });
+            return created;
+        });
+        return res.status(201).json({ success: true, conversation: { id: conversation.id, name: conversation.name, type: conversation.type } });
     } catch (error) {
         console.error('Could not create conversation:', error);
         res.status(500).json({ success: false, message: 'Could not create conversation.' });
@@ -246,11 +267,31 @@ exports.downloadFile = async (req, res) => {
 
 exports.getUnreadCount = async (req, res) => {
     try {
-        if (!await isMember(req.params.id, req.session.user.id)) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
+        const membership = await ConversationMember.findOne({
+            where: { conversationId: req.params.id, userId: req.session.user.id },
+            attributes: ['lastReadAt']
+        });
+        if (!membership) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
         const where = { conversationId: req.params.id, senderId: { [Op.ne]: req.session.user.id } };
-        if (req.query.after && Number.isFinite(Date.parse(req.query.after))) where.createdAt = { [Op.gt]: new Date(req.query.after) };
-        const count = await Message.count({ where });
-        res.json({ success: true, count });
+        if (membership.lastReadAt) where.createdAt = { [Op.gt]: membership.lastReadAt };
+        const [count, latest] = await Promise.all([
+            Message.count({ where }),
+            Message.findOne({
+                where,
+                include: [{ model: User, as: 'sender', attributes: ['fullName'] }],
+                order: [['createdAt', 'DESC'], ['id', 'DESC']],
+                attributes: ['id', 'content', 'createdAt']
+            })
+        ]);
+        res.json({
+            success: true,
+            count,
+            latest: latest ? {
+                senderName: latest.sender?.fullName || 'Member',
+                preview: latest.content.slice(0, 160),
+                createdAt: latest.createdAt
+            } : null
+        });
     } catch (error) {
         console.error('Could not load unread count:', error);
         res.status(500).json({ success: false, message: 'Could not load unread count.' });
@@ -259,8 +300,12 @@ exports.getUnreadCount = async (req, res) => {
 
 exports.markConversationRead = async (req, res) => {
     try {
-        if (!await isMember(req.params.id, req.session.user.id)) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
-        res.json({ success: true, readAt: new Date().toISOString() });
+        const readAt = new Date();
+        const [updated] = await ConversationMember.update({ lastReadAt: readAt }, {
+            where: { conversationId: req.params.id, userId: req.session.user.id }
+        });
+        if (!updated) return res.status(403).json({ success: false, message: 'You are not a member of this conversation.' });
+        res.json({ success: true, readAt: readAt.toISOString() });
     } catch (error) {
         console.error('Could not mark conversation read:', error);
         res.status(500).json({ success: false, message: 'Could not mark conversation as read.' });
