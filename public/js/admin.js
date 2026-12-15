@@ -49,5 +49,5 @@ passwordForm.addEventListener('submit', async (event) => {
     finally { submit.disabled = false; }
 });
 document.querySelector('#member-form').addEventListener('submit', async (event) => { event.preventDefault(); const form = event.currentTarget; if (!form.reportValidity()) return; const button = form.querySelector('button[type="submit"]'); button.disabled = true; try { const data = await request('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullName: form.fullName.value.trim(), email: form.email.value.trim(), password: form.password.value }) }); form.reset(); showNotice(data.message, 'success'); await loadUsers(); } catch (error) { showNotice(error.message); } finally { button.disabled = false; } });
-document.querySelector('#logout').addEventListener('click', async () => { try { await fetch('/api/auth/logout', { method: 'POST' }); } finally { location.replace('/login'); } });
+document.querySelector('#logout').addEventListener('click', async () => { try { await fetch('/api/auth/logout', { method: 'POST' }); } finally { location.replace('/sign-out'); } });
 loadUsers();

@@ -15,7 +15,10 @@
     <h1>Can’t connect to PrivateChat</h1>
     <p class="muted">The app could not reach its server. Check your internet connection or wait for the latest deployment to finish. Private messages stay on the server and are not stored on this device for offline browsing.</p>
     <p id="retry-status" class="muted" role="status" aria-live="polite"></p>
-    <button id="retry-connection" class="btn btn-primary w-100" type="button">Try again</button>
+    <div class="offline-actions">
+      <button id="retry-connection" class="btn btn-primary w-100" type="button">Try again</button>
+      <a class="btn btn-outline-secondary w-100" href="/sign-out">Sign out</a>
+    </div>
   </main>
   <script src="/js/pwa.js" defer></script>
   <script src="/js/offline.js" defer></script>

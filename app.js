@@ -32,6 +32,18 @@ app.use(compression());
 // outages so clients can fetch updates instead of being stuck on a stale worker.
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Clear the browser session cookie without waiting for a database connection.
+app.get('/sign-out', (_req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.clearCookie('connect.sid', {
+        path: '/',
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax'
+    });
+    res.redirect(303, '/login');
+});
+
 // Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
 app.use(async (req, res, next) => {
     try {

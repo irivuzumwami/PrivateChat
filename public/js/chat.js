@@ -35,6 +35,7 @@ async function api(url, options, retry304 = true) {
     const data = await response.json();
     if (response.status === 401) { location.replace('/login'); throw new Error('Your session has expired.'); }
     if (!response.ok) throw new Error(data.message || 'Request failed.');
+    if (!socket.connected && document.body.classList.contains('chat-page')) setConnection(true, 'Online · message sync');
     return data;
 }
 function renderConversations() {
@@ -276,9 +277,10 @@ function showBrowserNotification(body, conversationId = null) {
     else fallback();
 }
 async function refreshUnreadNotifications(showPopups = true) {
-    if (notificationPollRunning || !conversations.length) return;
+    if (notificationPollRunning) return;
     notificationPollRunning = true;
     try {
+        if (!conversations.length) await api('/api/auth/me');
         for (const conversation of conversations) {
             const url = new URL(`/api/conversations/${encodeURIComponent(conversation.id)}/unread-count`, location.origin);
             const result = await api(url);
@@ -301,6 +303,7 @@ async function refreshUnreadNotifications(showPopups = true) {
         }
         updateNotificationUI();
     } catch (error) {
+        if (!socket.connected) setConnection(false, 'Server unavailable');
         if (error.message !== 'Your session has expired.') console.warn('Could not refresh unread messages:', error.message);
     } finally {
         notificationPollRunning = false;
@@ -309,7 +312,7 @@ async function refreshUnreadNotifications(showPopups = true) {
 function startUnreadPolling() {
     if (notificationPollTimer) return;
     refreshUnreadNotifications(true);
-    notificationPollTimer = window.setInterval(() => refreshUnreadNotifications(true), 6000);
+    notificationPollTimer = window.setInterval(() => refreshUnreadNotifications(true), 3000);
 }
 function stopUnreadPolling() {
     if (notificationPollTimer) window.clearInterval(notificationPollTimer);
@@ -328,7 +331,7 @@ socket.on('member:online', () => {
     if (document.hidden) showBrowserNotification('A member is online.');
 });
 socket.on('disconnect', () => { setConnection(false); startUnreadPolling(); });
-socket.on('connect_error', (error) => { setConnection(false, 'Syncing messages'); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
+socket.on('connect_error', (error) => { setConnection(false, 'Checking server…'); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
 socket.on('message:new', (message) => {
     const conversation = conversations.find((item) => item.id === message.conversationId);
     if (conversation) conversation.latestMessage = message;
@@ -431,7 +434,7 @@ async function removePushSubscription() {
     } catch {}
 }
 
-document.querySelector('#logout').addEventListener('click', async () => { try { await removePushSubscription(); await fetch('/api/auth/logout', { method: 'POST' }); } finally { socket.disconnect(); location.replace('/login'); } });
+document.querySelector('#logout').addEventListener('click', async () => { try { await removePushSubscription(); await fetch('/api/auth/logout', { method: 'POST' }); } finally { socket.disconnect(); location.replace('/sign-out'); } });
 const bell = document.querySelector('#notification-bell');
 bell.addEventListener('click', () => { const menu = document.querySelector('#notification-menu'); const opening = menu.classList.contains('d-none'); menu.classList.toggle('d-none', !opening); bell.setAttribute('aria-expanded', String(opening)); });
 document.addEventListener('click', (event) => { if (!event.target.closest('.notification-wrap')) { document.querySelector('#notification-menu').classList.add('d-none'); bell.setAttribute('aria-expanded', 'false'); } });
