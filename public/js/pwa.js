@@ -4,9 +4,11 @@ let installPrompt = null;
 
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/service-worker.js', { scope: '/' }).catch(() => {
-            if (installHelp) installHelp.textContent = 'App installation needs a secure HTTPS connection.';
-        });
+        navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' })
+            .then((registration) => registration.update())
+            .catch(() => {
+                if (installHelp) installHelp.textContent = 'App installation needs a secure HTTPS connection.';
+            });
     });
 }
 

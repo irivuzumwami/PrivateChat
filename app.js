@@ -28,6 +28,10 @@ if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 // Compress HTML, JSON, CSS, and JavaScript responses for smaller transfers.
 app.use(compression());
 
+// Static assets, including the service worker, remain available during database
+// outages so clients can fetch updates instead of being stuck on a stale worker.
+app.use(express.static(path.join(__dirname, 'public')));
+
 // Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
 app.use(async (req, res, next) => {
     try {
@@ -42,7 +46,6 @@ app.use(async (req, res, next) => {
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(sessionMiddleware);
-app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));

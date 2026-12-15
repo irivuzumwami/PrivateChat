@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v10';
+const CACHE_NAME = 'privatechat-static-v11';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',
@@ -60,11 +60,9 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
 
-    if (request.mode === 'navigate') {
-        // Never cache private pages, sessions, conversations, or message history.
-        event.respondWith(fetch(request, { cache: 'no-store' }).catch(() => caches.match('/offline.html')));
-        return;
-    }
+    // Let the browser handle page navigations directly. Returning a cached offline
+    // page here can strand users on it after brief network, redirect, or deploy errors.
+    if (request.mode === 'navigate') return;
 
     if (STATIC_ASSETS.includes(url.pathname)) {
         event.respondWith(caches.match(request).then((cached) => cached || fetch(request)));
