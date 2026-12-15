@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v9';
+const CACHE_NAME = 'privatechat-static-v10';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',
@@ -20,7 +20,13 @@ const STATIC_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));
+    // Cache assets independently. One missing CDN/static asset should not prevent
+    // the updated worker from installing and taking over from a stale version.
+    event.waitUntil(caches.open(CACHE_NAME).then(async (cache) => {
+        await Promise.all(STATIC_ASSETS.map(async (asset) => {
+            try { await cache.add(asset); } catch { /* use the network for this asset */ }
+        }));
+    }));
     self.skipWaiting();
 });
 
@@ -56,7 +62,7 @@ self.addEventListener('fetch', (event) => {
 
     if (request.mode === 'navigate') {
         // Never cache private pages, sessions, conversations, or message history.
-        event.respondWith(fetch(request).catch(() => caches.match('/offline.html')));
+        event.respondWith(fetch(request, { cache: 'no-store' }).catch(() => caches.match('/offline.html')));
         return;
     }
 
