@@ -1,43 +1,36 @@
 # Production connection and notifications
 
-Production uses Neon PostgreSQL and `SESSION_SECRET`, plus an Upstash Redis Marketplace resource named `privatechat-realtime` on the Free plan in Cape Town. Vercel injects its `REDIS_URL` for Production. Preview does not have Redis configured. The latest production deployment is Ready and the browser assets include service-worker version 14.
+Production uses Neon PostgreSQL and the Vercel `DATABASE_URL` and `SESSION_SECRET` variables. Browser requests use same-origin HTTPS URLs. On Vercel, chat history, message sends, unread counts, and online presence use authenticated HTTP requests backed by Neon; Socket.IO is disabled because Vercel functions do not provide a shared in-memory connection state.
 
-## Cross-instance live chat
+## Online presence
 
-Vercel WebSockets are supported, but a connection can be pinned to one function instance while another member connects to a different instance. The Redis Socket.IO adapter handles that cross-instance relay and refuses socket connections when Redis is not configured. Production logs report the adapter ready; an unauthenticated WebSocket handshake is correctly rejected with “Authentication required.”
+The chat page sends an authenticated heartbeat every 15 seconds. A member is considered online for 45 seconds after their most recent heartbeat. Presence is stored in the additive `user_presence` table and does not modify users, conversations, messages, or sessions. The table is created with idempotent DDL when the database first connects. A newly online member produces an in-app toast with the PrivateChat logo. Background notifications require VAPID configuration and an enabled browser push subscription.
 
-The adapter uses `@socket.io/redis-adapter` 8.3 and the `redis` (node-redis) 6.4 client. It requires a Redis protocol connection URL (`redis://` or TLS `rediss://`), not a provider's HTTP REST URL. The code creates a publisher and a duplicate subscriber. Redis relays Socket.IO events between function instances; Neon PostgreSQL remains the durable store for messages.
+To create the table manually instead, run the idempotent migration against the production Neon database:
 
-The resource is connected to Production only. If Preview deployments need realtime, connect the same resource to Preview from Vercel Storage settings. Do not copy any provider URL or token into source control.
+```powershell
+$env:ENV_FILE = '.env.production.local'
+npm run db:add-presence
+Remove-Item Env:ENV_FILE
+```
 
-Neon PostgreSQL remains the durable message store. Redis only coordinates live delivery; reconnecting clients reload history from Neon.
+The command is idempotent. It only creates the presence table and its index.
 
 ## Background browser notifications
 
-Foreground alerts work while a browser session is open. Background delivery needs VAPID keys and a service worker push subscription.
+Background delivery requires `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in Vercel. Generate a key pair locally with `npx web-push generate-vapid-keys`, add the values to the relevant Vercel environments, and deploy. Each member then enables alerts from the notification menu on each device. Use the same key pair for deployments that must honor existing subscriptions; rotating keys requires members to subscribe again.
 
-1. Generate a VAPID key pair locally after installing dependencies:
+Push subscriptions are stored per user in Neon. Expired subscriptions are removed when a push service returns 404 or 410. Push payloads are sent to other active members and the service worker displays the PrivateChat logo.
 
-   ```powershell
-   npx web-push generate-vapid-keys
-   ```
+## Existing additive database updates
 
-2. Add the generated values to Vercel Production and Preview as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. Add `VAPID_SUBJECT` as a contact such as `mailto:admin@example.com`.
-3. Use the same key pair for all deployments that need to honor existing subscriptions. Rotating keys requires users to subscribe again.
-4. Deploy, then each member enables alerts from the notification menu on each device.
-
-Push payloads are sent only to other active members of the message's conversation. Expired subscriptions are removed after a push service returns 404 or 410. Push subscriptions contain endpoint and encryption keys and are stored per user in Neon.
-
-## Additive database updates
-
-The app adds a per-user conversation read cursor and a `push_subscriptions` table. The cursor is added without deleting or rewriting messages. Run the following once against the production Neon database before deploying code that uses these fields:
+The conversation read cursor adds a nullable column without deleting or rewriting messages. The push-subscriptions table is created by `db:sync`. To apply these existing schema updates:
 
 ```powershell
-vercel env pull .env.production.local --environment production
 $env:ENV_FILE = '.env.production.local'
 npm run db:add-read-cursor
 npm run db:sync
 Remove-Item Env:ENV_FILE
 ```
 
-Keep `.env.production.local` private; it contains production secrets and is ignored by Git. `db:add-read-cursor` is idempotent. `db:sync` creates the new push-subscriptions table and does not alter existing tables.
+Keep `.env.production.local` private; it contains production secrets and is ignored by Git. These commands do not reset or replace the database.

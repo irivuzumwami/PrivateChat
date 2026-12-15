@@ -18,6 +18,9 @@ let selectedFile = null;
 let selectedPreviewUrl = null;
 let notificationPollTimer = null;
 let notificationPollRunning = false;
+let presencePollTimer = null;
+let presencePollRunning = false;
+let knownOnlineMembers = null;
 let pendingMessageId = null;
 let pendingMessageText = null;
 const MAX_UPLOAD_SIZE = 1_048_576;
@@ -275,9 +278,9 @@ function showPrivateChatToast(message, conversationId = null) {
     toast.append(logo, text); container.append(toast);
     window.setTimeout(() => toast.remove(), 5500);
 }
-function showBrowserNotification(body, conversationId = null) {
+function showBrowserNotification(body, conversationId = null, tag = null) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    const options = { body, icon: '/images/privatechat.svg', badge: '/icons/privatechat-192.png', tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-presence', data: { conversationId } };
+    const options = { body, icon: '/images/privatechat.svg', badge: '/icons/privatechat-192.png', tag: tag || (conversationId ? `privatechat-${conversationId}` : 'privatechat-presence'), data: { conversationId } };
     // ServiceWorkerRegistration.showNotification also works in installed mobile PWAs,
     // where constructing Notification directly is unsupported (notably iOS).
     const fallback = () => {
@@ -288,6 +291,32 @@ function showBrowserNotification(body, conversationId = null) {
     };
     if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then((registration) => registration.showNotification('PrivateChat', options)).catch(fallback);
     else fallback();
+}
+async function refreshOnlinePresence() {
+    if (presencePollRunning || !navigator.onLine) return;
+    presencePollRunning = true;
+    try {
+        const { members = [] } = await api('/api/presence/heartbeat', { method: 'POST' });
+        const current = new Map(members.map((member) => [String(member.id), member]));
+        if (knownOnlineMembers && window.privateChatRealtimeEnabled === false) {
+            for (const [id, member] of current) {
+                if (knownOnlineMembers.has(id)) continue;
+                const message = `${member.fullName} is online.`;
+                if (document.hidden) showBrowserNotification(message, null, `privatechat-online-${id}`);
+                else showPrivateChatToast(message);
+            }
+        }
+        knownOnlineMembers = new Set(current.keys());
+    } catch (error) {
+        if (error.message !== 'Your session has expired.') console.warn('Could not refresh online status:', error.message);
+    } finally {
+        presencePollRunning = false;
+    }
+}
+function startPresencePolling() {
+    if (presencePollTimer) return;
+    refreshOnlinePresence();
+    presencePollTimer = window.setInterval(refreshOnlinePresence, 15000);
 }
 async function refreshUnreadNotifications(showPopups = true) {
     if (notificationPollRunning) return;
@@ -485,17 +514,22 @@ document.querySelector('#enable-browser-notifications').addEventListener('click'
     }
 });
 document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !socket.connected) refreshUnreadNotifications(true);
+    if (!document.hidden) {
+        refreshOnlinePresence();
+        if (!socket.connected) refreshUnreadNotifications(true);
+    }
 });
 window.addEventListener('offline', () => { setConnection(false, 'Offline'); startUnreadPolling(); });
 window.addEventListener('online', () => {
     setConnection(false, 'Reconnecting…');
     startUnreadPolling();
     refreshUnreadNotifications(true);
+    refreshOnlinePresence();
     if (window.privateChatRealtimeEnabled !== false && !socket.connected) socket.connect();
 });
 api('/api/auth/me').then(async ({ user }) => {
     window.privateChatUserId = user.id;
+    startPresencePolling();
     await loadConversations();
     if (!socket.connected) startUnreadPolling();
     const requestedConversation = new URLSearchParams(location.search).get('conversation');

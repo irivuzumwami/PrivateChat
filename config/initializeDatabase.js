@@ -13,6 +13,14 @@ function initializeDatabase() {
                 await sequelize.sync();
                 await sessionStore.sync();
             }
+            // Add online-presence storage without a broad production sync. This
+            // idempotent DDL is safe across concurrent Vercel cold starts.
+            await sequelize.query(`
+                CREATE TABLE IF NOT EXISTS "user_presence" (
+                    "userId" UUID PRIMARY KEY REFERENCES "users"("id") ON DELETE CASCADE,
+                    "lastSeenAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            `);
         })().catch((error) => {
             initialization = null;
             throw error;

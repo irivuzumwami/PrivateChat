@@ -96,6 +96,7 @@ app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/conversations', require('./routes/conversationRoutes'));
 app.use('/api/push', require('./routes/pushRoutes'));
+app.use('/api/presence', require('./routes/presenceRoutes'));
 
 app.get('/create-account', (req, res) => {
     if (req.session.user) return res.redirect(req.session.user.role === 'admin' ? '/admin' : '/chat');

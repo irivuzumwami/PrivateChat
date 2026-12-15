@@ -8,7 +8,8 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "db:sync": "node scripts/syncDatabase.js",
-    "db:add-read-cursor": "node scripts/addConversationReadCursor.js"
+    "db:add-read-cursor": "node scripts/addConversationReadCursor.js",
+    "db:add-presence": "node scripts/addPresenceTable.js"
   },
   "keywords": [],
   "type": "commonjs",

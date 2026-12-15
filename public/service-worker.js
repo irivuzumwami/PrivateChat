@@ -1,4 +1,4 @@
-const CACHE_NAME = 'privatechat-static-v16';
+const CACHE_NAME = 'privatechat-static-v17';
 const STATIC_ASSETS = [
     '/offline.html',
     '/manifest.webmanifest',
@@ -59,11 +59,12 @@ self.addEventListener('push', (event) => {
         let payload = {};
         try { payload = event.data?.json() || {}; } catch {}
         const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : null;
+        const memberId = typeof payload.memberId === 'string' ? payload.memberId : null;
         await self.registration.showNotification(payload.title || 'PrivateChat', {
             body: payload.body || 'You have a new message.',
             icon: '/images/privatechat.svg',
             badge: '/icons/privatechat-192.png',
-            tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-message',
+            tag: conversationId ? `privatechat-${conversationId}` : payload.type === 'member-online' ? `privatechat-online-${memberId || 'member'}` : 'privatechat-message',
             data: { conversationId }
         });
     })());
