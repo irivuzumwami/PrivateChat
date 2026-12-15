@@ -15,12 +15,14 @@ if (oauthError && oauthErrors[oauthError]) showNotice(oauthErrors[oauthError]);
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!form.reportValidity()) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
     const button = form.querySelector('button[type="submit"]'); button.disabled = true; button.textContent = 'Signing in…';
     try {
-        const response = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: form.email.value.trim(), password: form.password.value }) });
+        const response = await fetch('/api/auth/login', { method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: form.email.value.trim(), password: form.password.value }) });
         const data = await response.json();
         if (!response.ok) { showNotice(data.message || 'Sign in failed.'); return; }
         window.location.assign(data.user.role === 'admin' ? '/admin' : '/chat');
-    } catch { showNotice('Could not reach PrivateChat. Check your connection and try again.'); }
-    finally { button.disabled = false; button.innerHTML = 'Sign in <span aria-hidden="true">→</span>'; }
+    } catch (error) { showNotice(error.name === 'AbortError' ? 'The sign in request timed out. Check your connection and try again.' : 'Could not reach PrivateChat. Check your connection and try again.'); }
+    finally { window.clearTimeout(timeout); button.disabled = false; button.innerHTML = 'Sign in <span aria-hidden="true">→</span>'; }
 });

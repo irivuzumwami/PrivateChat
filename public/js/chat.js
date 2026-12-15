@@ -27,7 +27,15 @@ function setConnection(connected, fallbackLabel = 'Reconnecting…') {
     document.querySelector('#connection-dot').classList.toggle('offline', !connected);
 }
 async function api(url, options, retry304 = true) {
-    const response = await fetch(url, { cache: 'no-store', ...options });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+        response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options, signal: options?.signal || controller.signal });
+    } catch (error) {
+        if (error.name === 'AbortError') throw new Error('The request timed out. Your message stays in the composer; check your connection and retry.');
+        throw new Error(navigator.onLine ? 'Could not reach PrivateChat. Check your connection and retry.' : 'You are offline. Your message stays in the composer; retry when connected.');
+    } finally { window.clearTimeout(timeout); }
     if (response.status === 304) {
         if (retry304) return api(url, { ...options, cache: 'reload' }, false);
         throw new Error('The server returned an empty cached response. Please retry.');
@@ -35,7 +43,7 @@ async function api(url, options, retry304 = true) {
     const data = await response.json();
     if (response.status === 401) { location.replace('/login'); throw new Error('Your session has expired.'); }
     if (!response.ok) throw new Error(data.message || 'Request failed.');
-    if (!socket.connected && document.body.classList.contains('chat-page')) setConnection(true, 'Online · message sync');
+    if (!socket.connected && document.body.classList.contains('chat-page')) setConnection(false, 'Sync only');
     return data;
 }
 function renderConversations() {
@@ -210,7 +218,6 @@ function uploadSelectedFile(button, input) {
     xhr.send(formData);
 }
 async function loadHistory(conversationId) {
-    messagesEl.innerHTML = ''; loadedMessageIds = new Set();
     let before; let beforeId; let pages = [];
     do {
         const url = new URL(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, location.origin);
@@ -218,6 +225,8 @@ async function loadHistory(conversationId) {
         const data = await api(url, { headers: { Accept: 'application/json' } });
         pages.unshift(data.messages); before = data.messages.length === 100 ? data.messages[0].createdAt : null; beforeId = data.messages.length === 100 ? data.messages[0].id : null;
     } while (before);
+    if (String(activeConversation?.id) !== String(conversationId)) return;
+    messagesEl.innerHTML = ''; loadedMessageIds = new Set();
     for (const page of pages) for (const message of page) appendMessage(message);
     messagesEl.scrollTop = messagesEl.scrollHeight;
 }
@@ -235,7 +244,7 @@ async function openConversation(conversation) {
         await markConversationRead(conversation.id);
         if (socket.connected) {
             socket.timeout(5000).emit('conversation:join', conversation.id, (timeoutError, joined) => {
-                if (timeoutError || !joined?.success) setConnection(false);
+                if (timeoutError || !joined?.success) { setConnection(false, 'Sync only'); startUnreadPolling(); }
             });
         } else {
             setConnection(false);
@@ -278,6 +287,7 @@ function showBrowserNotification(body, conversationId = null) {
 }
 async function refreshUnreadNotifications(showPopups = true) {
     if (notificationPollRunning) return;
+    if (!navigator.onLine) { setConnection(false, 'Offline'); return; }
     notificationPollRunning = true;
     try {
         if (!conversations.length) await api('/api/auth/me');
@@ -303,7 +313,7 @@ async function refreshUnreadNotifications(showPopups = true) {
         }
         updateNotificationUI();
     } catch (error) {
-        if (!socket.connected) setConnection(false, 'Server unavailable');
+        if (!socket.connected) setConnection(false, navigator.onLine ? 'Reconnecting…' : 'Offline');
         if (error.message !== 'Your session has expired.') console.warn('Could not refresh unread messages:', error.message);
     } finally {
         notificationPollRunning = false;
@@ -324,14 +334,14 @@ socket.on('connect', async () => {
     refreshUnreadNotifications(true);
     showPrivateChatToast(socketConnectedBefore ? 'Connection restored.' : 'You are online.');
     socketConnectedBefore = true;
-    if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve) => socket.emit('conversation:join', current.id, resolve)); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } } catch {} }
+    if (activeConversation) { const current = activeConversation; try { const result = await new Promise((resolve, reject) => socket.timeout(5000).emit('conversation:join', current.id, (error, joined) => error ? reject(error) : resolve(joined))); if (result?.success) { await loadHistory(current.id); await markConversationRead(current.id); } else startUnreadPolling(); } catch { setConnection(false, 'Sync only'); startUnreadPolling(); } }
 });
 socket.on('member:online', () => {
     showPrivateChatToast('A member is online.');
     if (document.hidden) showBrowserNotification('A member is online.');
 });
-socket.on('disconnect', () => { setConnection(false); startUnreadPolling(); });
-socket.on('connect_error', (error) => { setConnection(false, 'Checking server…'); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
+socket.on('disconnect', () => { setConnection(false, navigator.onLine ? 'Reconnecting…' : 'Offline'); startUnreadPolling(); });
+socket.on('connect_error', (error) => { setConnection(false, navigator.onLine ? 'Reconnecting...' : 'Offline'); console.warn('Live chat connection failed; using message refresh fallback.', error.message); startUnreadPolling(); });
 socket.on('message:new', (message) => {
     const conversation = conversations.find((item) => item.id === message.conversationId);
     if (conversation) conversation.latestMessage = message;
@@ -472,6 +482,13 @@ document.querySelector('#enable-browser-notifications').addEventListener('click'
 });
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !socket.connected) refreshUnreadNotifications(true);
+});
+window.addEventListener('offline', () => { setConnection(false, 'Offline'); startUnreadPolling(); });
+window.addEventListener('online', () => {
+    setConnection(false, 'Reconnecting…');
+    startUnreadPolling();
+    refreshUnreadNotifications(true);
+    if (!socket.connected) socket.connect();
 });
 api('/api/auth/me').then(async ({ user }) => {
     window.privateChatUserId = user.id;

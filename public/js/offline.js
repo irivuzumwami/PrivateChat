@@ -12,7 +12,11 @@ async function retryConnection() {
     retryStatus.textContent = '';
 
     try {
-        const response = await fetch('/login', { cache: 'no-store', headers: { Accept: 'text/html' } });
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 10000);
+        let response;
+        try { response = await fetch('/login', { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'text/html' }, signal: controller.signal }); }
+        finally { window.clearTimeout(timeout); }
         if (response.ok || response.redirected) {
             // This screen is /offline.html. Reloading it only reloads this cached
             // screen again; leave it and navigate to the page we just confirmed.
@@ -22,8 +26,8 @@ async function retryConnection() {
         retryStatus.textContent = response.status === 503
             ? 'PrivateChat is responding but temporarily unavailable. Try again shortly.'
             : `PrivateChat could not open (server response ${response.status}). Try again shortly.`;
-    } catch {
-        retryStatus.textContent = 'The server is still unreachable. Check your connection or deployment status, then retry.';
+    } catch (error) {
+        retryStatus.textContent = error.name === 'AbortError' ? 'The connection check timed out. PrivateChat will retry when your network is available.' : 'The server is still unreachable. Check your connection or deployment status, then retry.';
     } finally {
         retryInProgress = false;
         if (retryButton) {
