@@ -63,6 +63,12 @@ app.get('/login', (_req, res) => {
     res.sendFile(path.join(__dirname, 'views', 'login.html'));
 });
 
+// A lightweight process health check for persistent hosting health probes.
+app.get('/healthz', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.status(200).json({ status: 'ok' });
+});
+
 // Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
 app.use(async (req, res, next) => {
     try {

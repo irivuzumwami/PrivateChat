@@ -38,7 +38,7 @@ exports.heartbeat = async (req, res) => {
             }
         });
 
-        if (becameOnline && recipientIds.length && (process.env.VERCEL || process.env.VERCEL_ENV)) {
+        if (becameOnline && recipientIds.length) {
             const { sendPushToUsers } = require('../services/pushNotifications');
             sendPushToUsers(recipientIds, {
                 title: 'PrivateChat',

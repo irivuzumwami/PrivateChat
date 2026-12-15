@@ -1,6 +1,14 @@
 # Production connection and notifications
 
-Production uses Neon PostgreSQL and the Vercel `DATABASE_URL` and `SESSION_SECRET` variables. Browser requests use same-origin HTTPS URLs. On Vercel, chat history, message sends, unread counts, and online presence use authenticated HTTP requests backed by Neon; Socket.IO is disabled because Vercel functions do not provide a shared in-memory connection state.
+Production uses Neon PostgreSQL and host-provided `DATABASE_URL` and `SESSION_SECRET` variables. Browser requests use same-origin HTTPS URLs. Vercel-specific deployment configuration remains in place until a replacement is validated.
+
+## Persistent Node.js hosting
+
+Run `npm start`, which starts `server.js` and listens on the host-provided `PORT`. Set `NODE_ENV=production`; production schema changes must use explicit migration scripts rather than Sequelize sync at process startup. `/healthz` is a database-independent HTTP health endpoint. The Neon database stores messages, conversations, sessions, push subscriptions, and online-presence records.
+
+When Vercel environment flags are absent, `app.js` attaches Socket.IO to the persistent HTTP server. The current Socket.IO connection and online-socket counts are in process memory. One app instance works without Redis; multiple instances need a Socket.IO Redis adapter and appropriate load-balancer handling. This repository does not currently include a Redis adapter or Redis client.
+
+File uploads use Vercel Blob when `FILE_STORAGE_PROVIDER=vercel-blob` and `BLOB_READ_WRITE_TOKEN` are set. Alternatively, use `FILE_STORAGE_PROVIDER=local` only with a provider-mounted persistent directory configured through `UPLOAD_DIR`. Production refuses to write new uploads to the default ephemeral application directory.
 
 ## Online presence
 
@@ -18,7 +26,7 @@ The command is idempotent. It only creates the presence table and its index.
 
 ## Background browser notifications
 
-Background delivery requires `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in Vercel. Generate a key pair locally with `npx web-push generate-vapid-keys`, add the values to the relevant Vercel environments, and deploy. Each member then enables alerts from the notification menu on each device. Use the same key pair for deployments that must honor existing subscriptions; rotating keys requires members to subscribe again.
+Background delivery requires `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the app host environment. Keep the same key pair when moving hosts if existing subscriptions must continue working; rotating keys requires members to subscribe again. Each member enables alerts from the notification menu on each device.
 
 Push subscriptions are stored per user in Neon. Expired subscriptions are removed when a push service returns 404 or 410. Push payloads are sent to other active members and the service worker displays the PrivateChat logo.
 

@@ -229,7 +229,7 @@ exports.uploadFile = async (req, res) => {
             catch (cleanupError) { console.error('Could not remove unlinked upload:', cleanupError.message); }
         }
         if (error.message === 'This account is not active.') return res.status(403).json({ success: false, message: error.message });
-        if (error.message === 'File uploads are not configured. Set BLOB_READ_WRITE_TOKEN in the deployment environment.') return res.status(503).json({ success: false, message: 'File sharing is not configured on the server. The administrator must add BLOB_READ_WRITE_TOKEN in the deployment settings.' });
+        if (error.message?.startsWith('File uploads are not configured.')) return res.status(503).json({ success: false, message: 'Persistent file storage is not configured on the server.' });
         if (['The filename is empty or too long.', 'This file type is not supported.', 'The file type does not match its filename.', 'The file contents do not match a supported file type.', 'The file caption is too long.'].includes(error.message)) {
             return res.status(400).json({ success: false, message: error.message });
         }
