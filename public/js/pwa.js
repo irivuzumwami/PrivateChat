@@ -22,7 +22,7 @@ function showInstallHelp(message) {
     installHelp.classList.remove('d-none');
 }
 
-if (!isStandalone && isSignedInPage) {
+if (!isStandalone && (isSignedInPage || installButton)) {
     installButton?.classList.remove('d-none');
 }
 

@@ -44,6 +44,18 @@ app.get('/sign-out', (_req, res) => {
     res.redirect(303, '/login');
 });
 
+// The public entry and sign-in page must remain available during a slow or
+// unavailable database connection. Only sign-in API requests need Neon.
+app.get('/', (_req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.redirect(302, '/login');
+});
+
+app.get('/login', (_req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.sendFile(path.join(__dirname, 'views', 'login.html'));
+});
+
 // Vercel serves /public assets from its CDN and invokes this app for dynamic routes.
 app.use(async (req, res, next) => {
     try {
@@ -77,12 +89,6 @@ app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/conversations', require('./routes/conversationRoutes'));
 app.use('/api/push', require('./routes/pushRoutes'));
-
-app.get('/', (req, res) => res.redirect('/login'));
-
-app.get('/login', (req, res) => {
-    res.sendFile(path.join(__dirname, 'views', 'login.html'));
-});
 
 app.get('/create-account', (req, res) => {
     if (req.session.user) return res.redirect(req.session.user.role === 'admin' ? '/admin' : '/chat');
