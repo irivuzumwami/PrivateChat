@@ -26,7 +26,7 @@ async function notifyConversationMembers(io, conversationId, outgoing) {
             messageId: outgoing.id
         });
     } catch (error) {
-        console.error('Could not notify conversation members:', error.name);
+        console.error('Could not notify conversation members:', error.statusCode || error.code || error.name);
     }
 }
 

@@ -6,9 +6,11 @@ The production deployment currently has `DATABASE_URL` and `SESSION_SECRET`. Ver
 
 Vercel WebSockets are supported, but a connection can be pinned to one function instance while another member connects to a different instance. The existing Redis Socket.IO adapter handles that cross-instance relay. It deliberately refuses socket connections when Redis is not configured.
 
-1. Add a managed Redis database through the Vercel Marketplace or another Redis provider.
-2. Add its TLS connection URL as `REDIS_URL` in Vercel for Production and Preview. It should use `rediss://` where the provider requires TLS.
-3. Redeploy after the variable is available. Do not put the URL in source control or paste it into chat.
+The adapter uses `@socket.io/redis-adapter` 8.3 and the `redis` (node-redis) 6.4 client. It requires a Redis protocol connection URL (`redis://` or TLS `rediss://`), not a provider's HTTP REST URL. The code creates a publisher and a duplicate subscriber. Redis relays Socket.IO events between function instances; Neon PostgreSQL remains the durable store for messages.
+
+1. In the `privatechat` Vercel project, add a managed Redis database through **Storage / Marketplace**. Upstash Redis is compatible when you use its Redis TCP connection URL, not its REST URL and REST token.
+2. In the Redis provider dashboard, copy the database's TLS connection URL (`rediss://...`). Add it as the Vercel environment variable named exactly `REDIS_URL` for Production and Preview. Use the provider's real URL; never commit it or paste it into chat.
+3. Redeploy after the variable is available. The Vercel runtime log should report that the Socket.IO Redis adapter is ready. Without `REDIS_URL`, realtime connections are intentionally refused on Vercel while HTTP message history remains backed by Neon.
 
 Neon PostgreSQL remains the durable message store. Redis only coordinates live delivery; reconnecting clients reload history from Neon.
 
