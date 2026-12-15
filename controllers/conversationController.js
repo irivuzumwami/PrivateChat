@@ -226,7 +226,7 @@ exports.downloadFile = async (req, res) => {
         const stream = await readStoredFile(attachment);
         if (!stream) return res.status(404).json({ success: false, message: 'Stored file was not found.' });
 
-        const wantsInline = req.query.inline === '1' && ['image/jpeg', 'image/png'].includes(attachment.mimeType);
+        const wantsInline = req.query.inline === '1' && attachment.mimeType.startsWith('image/') && ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(attachment.mimeType);
         const asciiFallback = attachment.originalFilename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
         res.set({
             'Content-Type': wantsInline ? attachment.mimeType : 'application/octet-stream',

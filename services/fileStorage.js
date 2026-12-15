@@ -51,7 +51,7 @@ async function readStoredFile(attachment) {
         return Readable.fromWeb(result.stream);
     }
 
-    if (!/^[0-9a-f-]{36}\.(pdf|jpg|jpeg|png)$/i.test(attachment.storageKey)) {
+    if (!/^[0-9a-f-]{36}\.(pdf|jpg|jpeg|png|webp|gif|avif)$/i.test(attachment.storageKey)) {
         throw new Error('Invalid local file storage key.');
     }
     const filePath = path.resolve(uploadDirectory, attachment.storageKey);

@@ -55,7 +55,7 @@
         <div id="messages" class="messages" aria-live="polite"></div>
         <div id="send-error" class="send-error d-none"></div>
         <form id="message-form" class="message-composer">
-          <input id="file-input" type="file" class="visually-hidden" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+          <input id="file-input" type="file" class="visually-hidden" accept="application/pdf,.pdf,image/*">
           <div id="file-preview" class="file-preview d-none">
             <img id="selected-image-preview" class="selected-image-preview d-none" alt="Selected photo preview">
             <div class="file-preview-details"><span class="file-preview-icon" aria-hidden="true">&#128206;</span><span><strong id="file-preview-name"></strong><small id="file-preview-meta">PDF and photos up to 1 MB</small></span></div>
@@ -67,7 +67,7 @@
             <input id="message-input" type="text" maxlength="4000" placeholder="Write a message&hellip;" autocomplete="off" aria-label="Write a message">
             <button id="send-message" class="btn btn-primary" type="submit" aria-label="Send message">Send <span aria-hidden="true">&rarr;</span></button>
           </div>
-          <span class="attachment-limit">PDF, JPG and PNG files up to 1 MB (1,048,576 bytes)</span>
+          <span class="attachment-limit">PDF and photos (JPG, PNG, WebP, GIF, AVIF) up to 1 MB</span>
         </form>
       </div>
     </section>

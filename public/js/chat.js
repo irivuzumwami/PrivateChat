@@ -84,7 +84,7 @@ function appendMessage(message) {
     bubble.append(sender);
     if (message.attachment) {
         const card = document.createElement('div'); card.className = 'attachment-card';
-        if (['image/jpeg', 'image/png'].includes(message.attachment.mimeType)) {
+        if (message.attachment.mimeType.startsWith('image/')) {
             const image = document.createElement('img'); image.className = 'attachment-image'; image.src = fileUrl(message.conversationId, message.attachment.id, true); image.alt = message.attachment.originalFilename; image.loading = 'lazy';
             image.addEventListener('error', () => image.remove()); card.append(image);
         }
@@ -139,7 +139,7 @@ function setSelectedFile(file) {
     document.querySelector('#file-preview-meta').textContent = `${file.type || 'File'} · ${formatFileSize(file.size)} · 1 MB maximum`;
     const imagePreview = document.querySelector('#selected-image-preview');
     if (selectedPreviewUrl) URL.revokeObjectURL(selectedPreviewUrl);
-    if (['image/jpeg', 'image/png'].includes(file.type)) {
+    if (file.type.startsWith('image/')) {
         selectedPreviewUrl = URL.createObjectURL(file);
         imagePreview.src = selectedPreviewUrl;
         imagePreview.classList.remove('d-none');
@@ -257,8 +257,17 @@ function showPrivateChatToast(message, conversationId = null) {
 }
 function showBrowserNotification(body, conversationId = null) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    const notice = new Notification('PrivateChat', { body, icon: '/images/privatechat.svg', tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-presence' });
-    if (conversationId) notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(conversationId)}`; notice.close(); };
+    const options = { body, icon: '/images/privatechat.svg', badge: '/icons/privatechat-192.png', tag: conversationId ? `privatechat-${conversationId}` : 'privatechat-presence', data: { conversationId } };
+    // ServiceWorkerRegistration.showNotification also works in installed mobile PWAs,
+    // where constructing Notification directly is unsupported (notably iOS).
+    const fallback = () => {
+        try {
+            const notice = new Notification('PrivateChat', options);
+            if (conversationId) notice.onclick = () => { window.focus(); location.href = `/chat?conversation=${encodeURIComponent(conversationId)}`; notice.close(); };
+        } catch {}
+    };
+    if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then((registration) => registration.showNotification('PrivateChat', options)).catch(fallback);
+    else fallback();
 }
 async function refreshUnreadNotifications(showPopups = true) {
     if (notificationPollRunning || !conversations.length) return;

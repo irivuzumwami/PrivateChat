@@ -4,7 +4,10 @@ const allowedTypes = {
     '.pdf': { mime: 'application/pdf' },
     '.jpg': { mime: 'image/jpeg' },
     '.jpeg': { mime: 'image/jpeg' },
-    '.png': { mime: 'image/png' }
+    '.png': { mime: 'image/png' },
+    '.webp': { mime: 'image/webp' },
+    '.gif': { mime: 'image/gif' },
+    '.avif': { mime: 'image/avif' }
 };
 
 function cleanFilename(originalName) {
