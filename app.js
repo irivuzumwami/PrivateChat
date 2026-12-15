@@ -12,6 +12,7 @@ const attachChatSocket = require('./sockets/chatSocket');
 const configureSocketAdapter = require('./services/socketAdapter');
 
 const app = express();
+const onVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 
 function requirePageAuth(req, res, next) {
     if (!req.session.user) return res.redirect('/login');
@@ -31,6 +32,13 @@ app.use(compression());
 // Static assets, including the service worker, remain available during database
 // outages so clients can fetch updates instead of being stuck on a stale worker.
 app.use(express.static(path.join(__dirname, 'public')));
+// Socket.IO's browser client is a static asset. Vercel uses it only as an
+// inert client library; HTTP polling is the supported cross-instance transport.
+app.use('/socket.io', express.static(path.join(path.dirname(require.resolve('socket.io')), '../client-dist')));
+app.get('/realtime-config.js', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.type('application/javascript').send(`window.privateChatRealtimeEnabled = ${!onVercel};`);
+});
 
 // Clear the browser session cookie without waiting for a database connection.
 app.get('/sign-out', (_req, res) => {
@@ -105,14 +113,14 @@ app.get('/chat', requirePageAuth, (req, res) => {
 
 // Export the HTTP server so Vercel can preserve Socket.IO upgrade handling.
 const server = http.createServer(app);
-const io = new Server(server);
-app.set('io', io);
-const socketAdapterReady = configureSocketAdapter(io);
-io.use(async (socket, next) => {
-    const status = await socketAdapterReady;
-    if (!status.ready) return next(new Error('Realtime service is not configured. Please notify the administrator.'));
-    next();
-});
-attachChatSocket(io, sessionMiddleware);
+if (onVercel) {
+    // Vercel functions can be invoked on different short-lived instances. Use
+    // authenticated Neon-backed polling there instead of unreliable sockets.
+    app.set('io', null);
+} else {
+    const io = new Server(server);
+    app.set('io', io);
+    attachChatSocket(io, sessionMiddleware);
+}
 
 module.exports = server;

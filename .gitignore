@@ -2,7 +2,7 @@
 # Dependencies
 node_modules/
 
-# Environment variables and secrets
+# Environment variables and secrets; keep the safe template tracked.
 .env
 .env.*
 !.env.example
@@ -15,5 +15,3 @@ logs/
 .DS_Store
 private_uploads/
 .vercel
-.env*
-!.env.example

@@ -1,6 +1,7 @@
 const list = document.querySelector('#conversation-list');
 const messagesEl = document.querySelector('#messages');
 const socket = io({
+    autoConnect: window.privateChatRealtimeEnabled !== false,
     transports: ['websocket', 'polling'],
     tryAllTransports: true,
     reconnection: true,
@@ -43,7 +44,10 @@ async function api(url, options, retry304 = true) {
     const data = await response.json();
     if (response.status === 401) { location.replace('/login'); throw new Error('Your session has expired.'); }
     if (!response.ok) throw new Error(data.message || 'Request failed.');
-    if (!socket.connected && document.body.classList.contains('chat-page')) setConnection(false, 'Sync only');
+    if (!socket.connected && document.body.classList.contains('chat-page')) {
+        if (window.privateChatRealtimeEnabled === false) setConnection(true);
+        else setConnection(false, 'Sync only');
+    }
     return data;
 }
 function renderConversations() {
@@ -242,11 +246,11 @@ async function openConversation(conversation) {
         // History and HTTP file uploads work independently from the live socket.
         await loadHistory(conversation.id);
         await markConversationRead(conversation.id);
-        if (socket.connected) {
+        if (window.privateChatRealtimeEnabled !== false && socket.connected) {
             socket.timeout(5000).emit('conversation:join', conversation.id, (timeoutError, joined) => {
                 if (timeoutError || !joined?.success) { setConnection(false, 'Sync only'); startUnreadPolling(); }
             });
-        } else {
+        } else if (window.privateChatRealtimeEnabled !== false) {
             setConnection(false);
         }
         document.querySelector('#message-input').focus();
@@ -488,7 +492,7 @@ window.addEventListener('online', () => {
     setConnection(false, 'Reconnecting…');
     startUnreadPolling();
     refreshUnreadNotifications(true);
-    if (!socket.connected) socket.connect();
+    if (window.privateChatRealtimeEnabled !== false && !socket.connected) socket.connect();
 });
 api('/api/auth/me').then(async ({ user }) => {
     window.privateChatUserId = user.id;
